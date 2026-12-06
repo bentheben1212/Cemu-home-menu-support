@@ -34,6 +34,7 @@
 
 #include <audio/IAudioAPI.h>
 #include <util/bootSound/BootSoundReader.h>
+#include "Cafe/OS/libs/coreinit/coreinit_TransitionAudio.h"
 #include <thread>
 
 #if BOOST_OS_WINDOWS
@@ -454,7 +455,7 @@ void LatteShaderCache_Load()
 	loadBackgroundTexture(true, g_shaderCacheLoaderState.textureTVId);
 	loadBackgroundTexture(false, g_shaderCacheLoaderState.textureDRCId);
 
-	if(GetConfig().play_boot_sound)
+	if(GetConfig().play_boot_sound && !coreinit::TransitionAudio_IsPlaying()) // not twice when the Wii U Menu already plays it
 		g_bootSndPlayer.StartSound();
 
 	sint32 numLoadedShaders = 0;

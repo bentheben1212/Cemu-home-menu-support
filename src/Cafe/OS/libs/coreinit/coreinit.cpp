@@ -36,6 +36,7 @@
 #include "Cafe/OS/libs/coreinit/coreinit_MEM_FrmHeap.h"
 #include "Cafe/OS/libs/coreinit/coreinit_MEM_BlockHeap.h"
 #include "Cafe/OS/libs/coreinit/coreinit_MEM_ExpHeap.h"
+#include "Cafe/OS/libs/coreinit/coreinit_TransitionAudio.h"
 
 CoreinitSharedData* gCoreinitData = nullptr;
 
@@ -411,6 +412,7 @@ namespace coreinit
 
 			// misc exports
 			coreinit::miscInit();
+			coreinit::InitializeTransitionAudio();
 			osLib_addFunction("coreinit", "OSGetSharedData", coreinitExport_OSGetSharedData);
 			osLib_addFunction("coreinit", "UCReadSysConfig", coreinitExport_UCReadSysConfig);
 			osLib_addFunction("coreinit", "UCWriteSysConfig", coreinitExport_UCWriteSysConfig);

@@ -5,6 +5,7 @@
 #include "Cafe/OS/common/OSCommon.h"
 #include "Cafe/OS/libs/coreinit/coreinit_MessageQueue.h"
 #include "OS/libs/coreinit/coreinit_DynLoad.h"
+#include "Cafe/OS/libs/coreinit/coreinit_TransitionAudio.h"
 
 namespace snd_core
 {
@@ -48,6 +49,7 @@ namespace snd_core
 		AXMultiVoice_Init();
 		AXIst_InitThread();
 		sndGeneric.isInitialized = true;
+		coreinit::TransitionAudio_OnAXInit(); // the boot sound played during a title switch fades out
 	}
 
 	void sndcore2_AXInitWithParams(AXINITPARAM* initParam)

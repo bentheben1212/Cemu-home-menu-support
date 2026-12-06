@@ -1,4 +1,5 @@
 #include "Cafe/OS/common/OSCommon.h"
+#include "Cafe/OS/libs/coreinit/coreinit_TransitionAudio.h"
 #include "Cafe/CafeProcessState.h"
 #include "Cafe/OS/libs/sysapp/sysapp.h"
 #include "Cafe/CafeProcess.h"
@@ -847,6 +848,8 @@ namespace coreinit
 		for(uint32 i=0; i<argc; i++)
 			argArray.emplace_back(argv[i]);
 		CafeSystem::SetOverrideArgs(argArray);
+		// the Wii U Menu filled the transition audio buffer with the title's boot sound: play it during the switch
+		TransitionAudio_OnTitleLaunch(titleId);
 		// spawn launcher thread (this current thread will be destroyed during relaunch)
 		std::thread launcherThread(OSLauncherThread, titleId);
 		launcherThread.detach();
@@ -1332,6 +1335,7 @@ namespace coreinit
 		s_processGeneration++;
 		s_forcedSwitchInProgress = false;
 		s_sdkVersion = CafeSystem::GetForegroundTitleSDKVersion();
+		TransitionAudio_ResetForTitle();
 		s_forwardConsoleLogs = LaunchSettings::ForwardConsoleLogging();
 		s_transitionToBackground = false;
 		s_transitionToForeground = false;

@@ -293,6 +293,8 @@ add_library(CemuCafe
   OS/libs/coreinit/coreinit_SystemInfo.cpp
   OS/libs/coreinit/coreinit_SystemInfo.h
   OS/libs/coreinit/coreinit_Thread.cpp
+  OS/libs/coreinit/coreinit_TransitionAudio.cpp
+  OS/libs/coreinit/coreinit_TransitionAudio.h
   OS/libs/coreinit/coreinit_Thread.h
   OS/libs/coreinit/coreinit_ThreadQueue.cpp
   OS/libs/coreinit/coreinit_Time.cpp
