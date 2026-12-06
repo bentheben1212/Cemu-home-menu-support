@@ -11,6 +11,7 @@
 #include "Cafe/OS/libs/coreinit/coreinit_Thread.h"
 #include "Cafe/OS/libs/gx2/GX2_Command.h"
 #include "Cemu/Logging/CemuLogging.h"
+#include "config/CemuConfig.h"
 #include "util/helpers/helpers.h"
 
 extern std::vector<uint32> g_latteResumeContextRegisters; // LatteThread.cpp
@@ -85,7 +86,7 @@ namespace CafeProcess
 				if (memory_isProcessMemorySwappable())
 					swappedOut = memory_detachProcessMemory();
 				else
-					cemuLog_log(LogType::Force, "Process: memory swap needs CEMU_PROCESS_MEMORY=shared (Linux), freezing without it");
+					cemuLog_log(LogType::Force, "Process: memory swap needs shared process memory (HOME Menu suspend setting, Linux), freezing without it");
 			}
 			std::this_thread::sleep_for(std::chrono::seconds(seconds));
 			if (swappedOut)
@@ -153,14 +154,31 @@ namespace CafeProcess
 
 	bool IsSuspendEnabled()
 	{
-		static const bool s_enabled = []() {
+		// CEMU_PROCESS_SUSPEND=1/0 overrides the "HOME Menu: suspend software" setting. The setting is read each time,
+		// so turning it off takes effect at the next HOME press. Turning it on needs shared process memory, which is
+		// chosen when Cemu starts
+		static const int s_override = []() {
 			const char* v = getenv("CEMU_PROCESS_SUSPEND");
-			bool requested = v && strcmp(v, "1") == 0;
-			if (requested && !memory_isProcessMemorySwappable())
-				cemuLog_log(LogType::Force, "CEMU_PROCESS_SUSPEND=1 needs CEMU_PROCESS_MEMORY=shared (Linux), suspending is disabled");
-			return requested && memory_isProcessMemorySwappable();
+			if (v && strcmp(v, "1") == 0)
+				return 1;
+			if (v && strcmp(v, "0") == 0)
+				return 0;
+			return -1;
 		}();
-		return s_enabled;
+		bool requested = s_override >= 0 ? (s_override == 1) : GetConfig().home_menu_suspend.GetValue();
+		if (!requested)
+			return false;
+		if (!memory_isProcessMemorySwappable())
+		{
+			static bool s_warned = false;
+			if (!s_warned)
+			{
+				s_warned = true;
+				cemuLog_log(LogType::Force, "Process: HOME Menu suspend needs shared process memory (Linux, chosen at startup). Restart Cemu after turning the setting on");
+			}
+			return false;
+		}
+		return true;
 	}
 
 	// CEMU_PROCESS_SUSPEND_GPU=restart: stop the GPU thread on suspend and start it again on resume, like a title switch
@@ -287,7 +305,7 @@ namespace CafeProcess
 		}
 		if (!memory_isProcessMemorySwappable())
 		{
-			cemuLog_log(LogType::Force, "Process: suspending needs CEMU_PROCESS_MEMORY=shared (Linux)");
+			cemuLog_log(LogType::Force, "Process: suspending needs shared process memory (HOME Menu suspend setting, Linux)");
 			return false;
 		}
 		uint64 titleId = CafeSystem::GetForegroundTitleId();

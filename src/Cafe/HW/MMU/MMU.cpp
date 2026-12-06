@@ -4,6 +4,7 @@
 #include "WindowSystem.h"
 #include "util/MemMapper/MemMapper.h"
 #include "config/ActiveSettings.h"
+#include "config/CemuConfig.h"
 
 uint8* memory_base = NULL; // base address of the reserved 4GB space
 uint8* memory_elfCodeArena = NULL;
@@ -88,12 +89,26 @@ MMURange::MMURange(const uint32 baseAddress, const uint32 size, MMU_MEM_AREA_ID 
 
 bool memory_isProcessMemorySwappable()
 {
+	// decided once, at memory_init. Default: on when the "HOME Menu: suspend software" setting is on and the platform
+	// supports it. CEMU_PROCESS_MEMORY=shared or =private overrides the setting
 	static const bool s_enabled = []() {
 		const char* v = getenv("CEMU_PROCESS_MEMORY");
-		bool requested = v && strcmp(v, "shared") == 0;
+		bool requested = GetConfig().home_menu_suspend.GetValue();
+		const char* source = "setting";
+		if (v && strcmp(v, "shared") == 0)
+		{
+			requested = true;
+			source = "CEMU_PROCESS_MEMORY";
+		}
+		else if (v && strcmp(v, "private") == 0)
+		{
+			requested = false;
+			source = "CEMU_PROCESS_MEMORY";
+		}
 		bool supported = MemMapper::SupportsSharedMemory();
 		if (requested && !supported)
-			cemuLog_log(LogType::Force, "CEMU_PROCESS_MEMORY=shared: shared memory is not supported on this platform yet");
+			cemuLog_log(LogType::Force, "Process memory: shared memory is not supported on this platform yet, HOME Menu suspend is unavailable");
+		cemuLog_log(LogType::Force, "Process memory: {} ({})", (requested && supported) ? "shared (suspend capable)" : "private", source);
 		return requested && supported;
 	}();
 	return s_enabled;

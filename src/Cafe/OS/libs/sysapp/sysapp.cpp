@@ -2,6 +2,7 @@
 #include "sysapp.h"
 #include "Cafe/Filesystem/fsc.h"
 #include "Cafe/CafeSystem.h"
+#include "Cafe/CafeProcess.h"
 #include "Cafe/OS/libs/coreinit/coreinit_FG.h"
 #include "Cafe/OS/libs/coreinit/coreinit_Misc.h"
 #include "Cafe/TitleList/TitleList.h"
@@ -824,6 +825,29 @@ namespace sysapp
 		return _SYSSwitchToTitle("_SYSSwitchToOverlayFromHBM", titleId);
 	}
 
+	// called by the HOME Menu for "Close Software": the running software is ended (without returning to it) and the
+	// Wii U Menu starts. A suspended title is discarded by the launcher (coreinit::OSLauncherThread), since the
+	// Wii U Menu replaces it as the main app. If the suspended title is the Wii U Menu itself it is resumed
+	uint32 _SYSLaunchMenuFromHBM(uint32 arg0, uint32 arg1, uint32 arg2)
+	{
+		cemuLog_log(LogType::Force, "_SYSLaunchMenuFromHBM(0x{:08x}, 0x{:08x}, 0x{:08x}) (LR 0x{:08x})", arg0, arg1, arg2, PPCInterpreter_getCurrentInstance()->spr.LR);
+		uint64 menuTitleId = _SYSFindWiiUMenuTitleId();
+		if (menuTitleId == 0)
+		{
+			cemuLog_log(LogType::Force, "_SYSLaunchMenuFromHBM: No Wii U Menu title found (expected {:016x}). Close Software aborted", _SYSGetSystemApplicationTitleId(0));
+			return 0xFFFFFFFF;
+		}
+		if (CafeProcess::HasSuspendedTitle())
+		{
+			if (CafeProcess::GetSuspendedTitleId() == menuTitleId)
+				cemuLog_log(LogType::Force, "_SYSLaunchMenuFromHBM: the suspended title is the Wii U Menu, resuming it");
+			else
+				cemuLog_log(LogType::Force, "_SYSLaunchMenuFromHBM: closing suspended software {:016x}", CafeProcess::GetSuspendedTitleId());
+		}
+		coreinit::__OSClearCopyData();
+		return _SYSSwitchToTitle("_SYSLaunchMenuFromHBM", menuTitleId);
+	}
+
 	// Switches to the HOME Menu overlay. Cemu has no HOME Menu overlay: applets (e.g. Friend List after an error)
 	// use this to give control back, so return to the main app like _SYSSwitchToMainApp does
 	uint32 _SYSSwitchToHBMWithMode(uint32 mode)
@@ -998,6 +1022,7 @@ namespace sysapp
 		cafeExportRegister("sysapp", SYSGetStandardArgs, LogType::Placeholder);
 		cafeExportRegister("sysapp", _SYSSwitchToHBMWithMode, LogType::Placeholder);
 		cafeExportRegister("sysapp", _SYSSwitchToOverlayFromHBM, LogType::Placeholder);
+		cafeExportRegister("sysapp", _SYSLaunchMenuFromHBM, LogType::Placeholder);
 		cafeExportRegister("sysapp", _SYSSwitchTo, LogType::Placeholder);
 		osLib_addFunction("sysapp", "_SYSLaunchNotificationsDirect", export__SYSLaunchNotificationsDirect);
 		cafeExportRegister("sysapp", SYSGetCallerTitleId, LogType::Placeholder);

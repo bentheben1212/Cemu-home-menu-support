@@ -256,6 +256,14 @@ wxPanel* GeneralSettings2::AddGeneralPage(wxNotebook* notebook)
 			third_row->Add(m_play_boot_sound, 0, botflag, 5);
 			CountRowElement();
 
+			m_home_menu_suspend = new wxCheckBox(box, wxID_ANY, _("Suspend software in HOME Menu"));
+			m_home_menu_suspend->SetToolTip(_("Keeps the running game or Wii U Menu frozen in memory while the HOME Menu or an applet is open, and resumes it where it left off.\nWhen off, the software is closed and started again instead.\nTurning it on takes effect after restarting Cemu. Linux only for now."));
+			third_row->Add(m_home_menu_suspend, 0, botflag, 5);
+			CountRowElement();
+#if !BOOST_OS_LINUX
+			m_home_menu_suspend->Enable(false);
+#endif
+
 			m_auto_update = new wxCheckBox(box, wxID_ANY, _("Automatically check for updates"));
 			m_auto_update->SetToolTip(_("Automatically checks for new cemu versions on startup"));
 			third_row->Add(m_auto_update, 0, botflag, 5);
@@ -1133,6 +1141,7 @@ void GeneralSettings2::StoreConfig()
 	wxGuiConfig.msw_theme = m_msw_theme->GetSelection();
 #endif
 	config.play_boot_sound = m_play_boot_sound->IsChecked();
+	config.home_menu_suspend = m_home_menu_suspend->IsChecked();
 	config.disable_screensaver = m_disable_screensaver->IsChecked();
 	// toggle while a game is running
 	if (CafeSystem::IsTitleRunning())
@@ -1893,6 +1902,7 @@ void GeneralSettings2::ApplyConfig()
 
 	m_disable_screensaver->SetValue(config.disable_screensaver);
 	m_play_boot_sound->SetValue(config.play_boot_sound);
+	m_home_menu_suspend->SetValue(config.home_menu_suspend);
 #if BOOST_OS_WINDOWS
 	m_msw_theme->SetSelection(wxGUIconfig.msw_theme);
 #endif

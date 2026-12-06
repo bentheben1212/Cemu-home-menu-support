@@ -418,6 +418,8 @@ struct CemuConfig
 	ConfigValue<bool> disable_screensaver{DISABLE_SCREENSAVER_DEFAULT};
 #undef DISABLE_SCREENSAVER_DEFAULT
 	ConfigValue<bool> play_boot_sound{false};
+	// HOME Menu: keep the running software suspended in memory instead of restarting it (needs shared process memory, Linux only for now)
+	ConfigValue<bool> home_menu_suspend{true};
 
 	std::vector<std::string> game_paths;
 	std::mutex game_cache_entries_mutex;
