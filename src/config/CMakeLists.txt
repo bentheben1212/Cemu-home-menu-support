@@ -3,6 +3,7 @@ add_library(CemuConfig
     ActiveSettings.h
     CemuConfig.cpp
     CemuConfig.h
+    SystemLibraries.h
     ConfigValue.h
     LaunchSettings.cpp
     LaunchSettings.h

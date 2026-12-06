@@ -317,6 +317,33 @@ wxPanel* GeneralSettings2::AddGeneralPage(wxNotebook* notebook)
 	}
 
 	{
+		// real Wii U system libraries vs Cemu's implementations (entries come from config/SystemLibraries.h)
+		auto* sysLibBox = new wxStaticBox(panel, wxID_ANY, _("System libraries"));
+		auto* sysLibSizer = new wxStaticBoxSizer(sysLibBox, wxVERTICAL);
+		sysLibSizer->Add(new wxStaticText(sysLibBox, wxID_ANY, _("Wii U: the real library from the system libraries title (mlc01/sys/title/00050010/1000400A).\nCemu: Cemu's own implementation. Auto: Wii U when the library and its resource files are found, otherwise Cemu.\nChanges apply the next time software starts.")), 0, wxALL, 5);
+		auto* sysLibGrid = new wxFlexGridSizer(0, 2, 0, 0);
+		sysLibGrid->SetFlexibleDirection(wxBOTH);
+		const wxString modeChoices[] = { _("Auto"), _("Wii U"), _("Cemu") }; // order of SystemLibraryMode
+		m_system_library_modes.clear();
+		for (const auto& lib : g_systemLibraries)
+		{
+			sysLibGrid->Add(new wxStaticText(sysLibBox, wxID_ANY, wxGetTranslation(wxString::FromUTF8(lib.displayName))), 0, wxALIGN_CENTER_VERTICAL | wxALL, 5);
+			auto* choice = new wxChoice(sysLibBox, wxID_ANY, wxDefaultPosition, wxDefaultSize, std::size(modeChoices), modeChoices);
+			wxString tooltip = wxGetTranslation(wxString::FromUTF8(lib.description));
+			if (auto envMode = SystemLibraries_GetEnvOverride(lib))
+			{
+				choice->Disable();
+				tooltip += "\n" + wxString::Format(_("Overridden by the environment variable %s=%s"), lib.envVar, SystemLibraryMode_ToString(*envMode));
+			}
+			choice->SetToolTip(tooltip);
+			sysLibGrid->Add(choice, 0, wxALL, 5);
+			m_system_library_modes.emplace_back(lib.moduleName, choice);
+		}
+		sysLibSizer->Add(sysLibGrid, 0, wxEXPAND, 5);
+		general_panel_sizer->Add(sysLibSizer, 0, wxEXPAND | wxALL, 5);
+	}
+
+	{
 		auto* general_gamepath_box = new wxStaticBox(panel, wxID_ANY, _("Game Paths"));
 		auto* general_gamepath_sizer = new wxStaticBoxSizer(general_gamepath_box, wxVERTICAL);
 
@@ -1142,6 +1169,11 @@ void GeneralSettings2::StoreConfig()
 #endif
 	config.play_boot_sound = m_play_boot_sound->IsChecked();
 	config.home_menu_suspend = m_home_menu_suspend->IsChecked();
+	for (auto& [moduleName, choice] : m_system_library_modes)
+	{
+		if (choice->GetSelection() != wxNOT_FOUND)
+			config.SetSystemLibraryMode(moduleName, (SystemLibraryMode)choice->GetSelection());
+	}
 	config.disable_screensaver = m_disable_screensaver->IsChecked();
 	// toggle while a game is running
 	if (CafeSystem::IsTitleRunning())
@@ -1903,6 +1935,8 @@ void GeneralSettings2::ApplyConfig()
 	m_disable_screensaver->SetValue(config.disable_screensaver);
 	m_play_boot_sound->SetValue(config.play_boot_sound);
 	m_home_menu_suspend->SetValue(config.home_menu_suspend);
+	for (auto& [moduleName, choice] : m_system_library_modes)
+		choice->SetSelection((int)config.GetSystemLibraryMode(moduleName));
 #if BOOST_OS_WINDOWS
 	m_msw_theme->SetSelection(wxGUIconfig.msw_theme);
 #endif

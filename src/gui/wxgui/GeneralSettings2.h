@@ -56,6 +56,7 @@ private:
 	wxCheckBox* m_disable_screensaver;
 	wxCheckBox* m_play_boot_sound;
 	wxCheckBox* m_home_menu_suspend;
+	std::vector<std::pair<std::string, wxChoice*>> m_system_library_modes; // module name, Auto/Wii U/Cemu
 #if BOOST_OS_WINDOWS
 	wxChoice* m_msw_theme;
 #endif

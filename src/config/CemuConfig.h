@@ -2,6 +2,7 @@
 
 #include "ConfigValue.h"
 #include "XMLConfig.h"
+#include "SystemLibraries.h"
 
 enum class NetworkService;
 
@@ -420,6 +421,21 @@ struct CemuConfig
 	ConfigValue<bool> play_boot_sound{false};
 	// HOME Menu: keep the running software suspended in memory instead of restarting it (needs shared process memory, Linux only for now)
 	ConfigValue<bool> home_menu_suspend{true};
+
+	// system libraries (see SystemLibraries.h): module name -> mode. Missing entries are Auto
+	std::map<std::string, SystemLibraryMode> system_library_modes;
+	mutable std::mutex system_library_modes_mutex;
+	SystemLibraryMode GetSystemLibraryMode(std::string_view moduleName) const
+	{
+		std::unique_lock _l(system_library_modes_mutex);
+		auto it = system_library_modes.find(std::string(moduleName));
+		return it != system_library_modes.end() ? it->second : SystemLibraryMode::Auto;
+	}
+	void SetSystemLibraryMode(std::string_view moduleName, SystemLibraryMode mode)
+	{
+		std::unique_lock _l(system_library_modes_mutex);
+		system_library_modes[std::string(moduleName)] = mode;
+	}
 
 	std::vector<std::string> game_paths;
 	std::mutex game_cache_entries_mutex;

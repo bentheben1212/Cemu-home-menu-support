@@ -266,6 +266,19 @@ XMLConfigParser CemuConfig::Load(XMLConfigParser& parser)
 		if(networkService == NetworkService::Offline || networkService == NetworkService::Nintendo || networkService == NetworkService::Pretendo || networkService == NetworkService::Custom)
 			account.service_select.emplace(persistentId, networkService);
 	}
+	// system libraries
+	{
+		std::unique_lock _l(system_library_modes_mutex);
+		system_library_modes.clear();
+		auto sysLibs = parser.get("SystemLibraries");
+		for (auto element = sysLibs.get("Library"); element.valid(); element = sysLibs.get("Library", element))
+		{
+			std::string name = element.get_attribute<std::string>("name", "");
+			auto mode = SystemLibraryMode_FromString(element.get_attribute<std::string>("mode", "auto"));
+			if (!name.empty() && mode)
+				system_library_modes[name] = *mode;
+		}
+	}
 	// debug
 	auto debug = parser.get("Debug");
 #if BOOST_OS_WINDOWS
@@ -431,6 +444,18 @@ XMLConfigParser CemuConfig::Save(XMLConfigParser& parser)
 		auto entry = accService.set("SelectedService");
 		entry.set_attribute("PersistentId", it.first);
 		entry.set_attribute("Service", static_cast<sint32>(it.second));
+	}
+	// system libraries
+	{
+		std::unique_lock _l(system_library_modes_mutex);
+		auto sysLibs = config.set("SystemLibraries");
+		for (const auto& lib : g_systemLibraries)
+		{
+			auto it = system_library_modes.find(lib.moduleName);
+			auto entry = sysLibs.set("Library");
+			entry.set_attribute("name", lib.moduleName);
+			entry.set_attribute("mode", SystemLibraryMode_ToString(it != system_library_modes.end() ? it->second : SystemLibraryMode::Auto));
+		}
 	}
 	// debug
 	auto debug = config.set("Debug");

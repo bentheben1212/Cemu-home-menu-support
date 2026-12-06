@@ -13,6 +13,8 @@
 
 #include "util/crypto/crc32.h"
 #include "config/ActiveSettings.h"
+#include "config/CemuConfig.h"
+#include "config/SystemLibraries.h"
 #include "Cafe/Filesystem/FST/FST.h"
 #include "Cafe/OS/libs/coreinit/coreinit_DynLoad.h"
 #include "COSModule.h"
@@ -1938,16 +1940,10 @@ COSModule* RPLLoader_GetHLECafeOSModule(std::string_view moduleName)
 	return nullptr;
 }
 
-bool RPLLoader_CanUseNativeSwkbd()
+// true if the resource files the real library needs are on the MLC (see config/SystemLibraries.h)
+static bool RPLLoader_HasSystemLibraryResources(const SystemLibraryInfo& lib)
 {
-	bool hasSwkbdPack = fsc_doesFileExist("vol/storage_mlc01/sys/title/0005001b/1004f000/content/00/swkbd/swkbd.pack");
-	return hasSwkbdPack;
-}
-
-bool RPLLoader_CanUseNativeErrEula()
-{
-	bool hasErrEulaPack = fsc_doesFileExist("vol/storage_mlc01/sys/title/0005001b/10051000/content/00/erreula/erreula.pack");
-	return hasErrEulaPack;
+	return fsc_doesFileExist(lib.resourcePath);
 }
 
 /* Real system libraries from the firmware
@@ -2046,21 +2042,54 @@ static std::optional<std::vector<uint8>> RPLLoader_GetFirmwareLibrary(std::strin
 	return std::nullopt;
 }
 
-// CEMU_ERREULA=auto (default): real erreula.rpl when the firmware provides it and its resources (erreula.pack) exist,
-// otherwise Cemu's HLE implementation. native: always try the real library. hle: always use Cemu's implementation
-enum class RPLLibraryMode { Auto, Native, HLE };
-
-static RPLLibraryMode _RPLGetErrEulaMode()
+// mode of a system library: its environment variable (CEMU_ERREULA, CEMU_SWKBD, ...) overrides the setting in
+// Settings > General > System libraries. Read each time a title loads it, so a changed setting applies to the next title
+static SystemLibraryMode _RPLGetSystemLibraryMode(const SystemLibraryInfo& lib, std::string& sourceOut)
 {
-	static const RPLLibraryMode s_mode = []() {
-		const char* v = getenv("CEMU_ERREULA");
-		if (v && boost::iequals(v, "native"))
-			return RPLLibraryMode::Native;
-		if (v && boost::iequals(v, "hle"))
-			return RPLLibraryMode::HLE;
-		return RPLLibraryMode::Auto;
-	}();
-	return s_mode;
+	if (auto envMode = SystemLibraries_GetEnvOverride(lib))
+	{
+		sourceOut = fmt::format("{}={}", lib.envVar, SystemLibraryMode_ToString(*envMode));
+		return *envMode;
+	}
+	SystemLibraryMode mode = GetConfig().GetSystemLibraryMode(lib.moduleName);
+	sourceOut = fmt::format("setting: {}", SystemLibraryMode_ToString(mode));
+	return mode;
+}
+
+// decides between the real library (cafeLibs/ or the firmware's system libraries title) and Cemu's implementation
+static void _RPLChooseSystemLibrary(const SystemLibraryInfo& lib, RPLDependency* dependency, bool& rplExistsInCafeLibs, bool& isBlacklisted)
+{
+	std::string source;
+	SystemLibraryMode mode = _RPLGetSystemLibraryMode(lib, source);
+	const char* name = lib.moduleName;
+	if (mode == SystemLibraryMode::HLE)
+	{
+		rplExistsInCafeLibs = false;
+		isBlacklisted = false;
+		cemuLog_log(LogType::Force, "{}: using Cemu's implementation ({})", name, source);
+		return;
+	}
+	bool hasResources = RPLLoader_HasSystemLibraryResources(lib);
+	if (rplExistsInCafeLibs)
+	{
+		// Auto: the cafeLibs/ copy is only used when its resources are present
+		isBlacklisted = !hasResources && mode == SystemLibraryMode::Auto;
+		if (!isBlacklisted)
+			cemuLog_log(LogType::Force, "{}: using the real {}.rpl from cafeLibs/ ({}{})", name, name, source, hasResources ? "" : fmt::format(", {} missing", lib.resourceDescription));
+		return;
+	}
+	if (!hasResources && mode == SystemLibraryMode::Auto)
+	{
+		cemuLog_log(LogType::Force, "{}: using Cemu's implementation ({} not found in mlc01, {})", name, lib.resourceDescription, source);
+		return;
+	}
+	if (RPLLoader_GetFirmwareLibrary(fmt::format("{}.rpl", name)))
+	{
+		dependency->loadFromFirmware = true;
+		cemuLog_log(LogType::Force, "{}: using the real {}.rpl from the firmware ({}{})", name, name, source, hasResources ? "" : fmt::format(", {} missing", lib.resourceDescription));
+		return;
+	}
+	cemuLog_log(LogType::Force, "{}: using Cemu's implementation (no {}.rpl in cafeLibs/ or the system libraries title 00050010-1000400A, {})", name, name, source);
 }
 
 // increment reference counter for module
@@ -2102,38 +2131,8 @@ void RPLLoader_AddDependency(std::string_view name, bool isMainExecutable)
 	std::error_code ec;
 	bool rplExistsInCafeLibs = fs::exists(cafeLibsFilePath, ec) && ActiveSettings::LoadSharedLibrariesEnabled(); // load from cafeLibs only if the option is enabled
 	bool isBlacklisted = false;
-	if (rplExistsInCafeLibs)
-	{
-		if (newDependency->moduleName == "swkbd" && !RPLLoader_CanUseNativeSwkbd())
-			isBlacklisted = true;
-		if (newDependency->moduleName == "erreula" && !RPLLoader_CanUseNativeErrEula())
-			isBlacklisted = true;
-	}
-	if (newDependency->moduleName == "erreula")
-	{
-		// real error viewer: cafeLibs/ (above) or the firmware's system libraries title
-		RPLLibraryMode mode = _RPLGetErrEulaMode();
-		if (mode == RPLLibraryMode::HLE)
-		{
-			rplExistsInCafeLibs = false;
-			cemuLog_log(LogType::Force, "erreula: using Cemu's implementation (CEMU_ERREULA=hle)");
-		}
-		else if (rplExistsInCafeLibs && mode == RPLLibraryMode::Native)
-			isBlacklisted = false;
-		else if (!rplExistsInCafeLibs)
-		{
-			bool hasResources = RPLLoader_CanUseNativeErrEula();
-			if (!hasResources && mode == RPLLibraryMode::Auto)
-				cemuLog_log(LogType::Force, "erreula: using Cemu's implementation (erreula.pack from title 0005001b-10051000 not found in mlc01)");
-			else if (RPLLoader_GetFirmwareLibrary("erreula.rpl"))
-			{
-				newDependency->loadFromFirmware = true;
-				cemuLog_log(LogType::Force, "erreula: using the real erreula.rpl from the firmware{}", hasResources ? "" : " (erreula.pack missing, CEMU_ERREULA=native)");
-			}
-			else
-				cemuLog_log(LogType::Force, "erreula: using Cemu's implementation (no erreula.rpl in cafeLibs/ or the system libraries title 00050010-1000400A)");
-		}
-	}
+	if (const SystemLibraryInfo* lib = SystemLibraries_Find(newDependency->moduleName))
+		_RPLChooseSystemLibrary(*lib, newDependency, rplExistsInCafeLibs, isBlacklisted);
 	if (isBlacklisted)
 		cemuLog_log(LogType::Force, "Game tried to load {}.rpl from cafeLibs/ but the necessary MLC data files are not present. Using Cemu's implementation instead", moduleName);
 	if ((!rplExistsInCafeLibs || isBlacklisted) && !newDependency->loadFromFirmware)
