@@ -261,7 +261,9 @@ namespace save
 			sprintf(path, "%susr/save/%08x/%08x/meta/", "/vol/storage_mlc01/", high, low);
 			fsc_createDir(path, &fscStatus);
 
-			iosu::acp::CreateSaveMetaFiles(ActiveSettings::GetPersistentId(), titleId);
+			uint32 currentPersistentId = ActiveSettings::GetPersistentId();
+			iosu::act::GetPersistentId(iosu::act::ACT_SLOT_CURRENT, &currentPersistentId); // the user loaded in the Wii U Menu
+			iosu::acp::CreateSaveMetaFiles(currentPersistentId, titleId);
 		}
 
 		return SAVE_STATUS_OK;

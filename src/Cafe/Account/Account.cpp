@@ -218,6 +218,9 @@ std::error_code Account::Save()
 		file << fmt::format("EmailAddress={}", m_email) << std::endl;
 		file << fmt::format("Country={:x}", m_country) << std::endl;
 		file << fmt::format("SimpleAddressId={:x}", m_simple_address_id) << std::endl;
+		if (!m_timezone_id.empty())
+			file << fmt::format("TimeZoneId={}", m_timezone_id) << std::endl;
+		file << fmt::format("UtcOffset={:x}", (uint64)m_utc_offset) << std::endl; // same encoding as parsed (64-bit hex)
 		file << fmt::format("PrincipalId={:x}", m_principal_id) << std::endl;
 		file << fmt::format("IsPasswordCacheEnabled={:x}", m_password_cache_enabled) << std::endl;
 

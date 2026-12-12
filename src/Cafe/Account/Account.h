@@ -124,7 +124,7 @@ private:
 	uint32 m_country = 0;
 	uint32 m_simple_address_id = 0;
 	std::string m_timezone_id;
-	sint64 m_utc_offset;
+	sint64 m_utc_offset = 0;
 	uint32 m_principal_id = 0;
 	uint8 m_password_cache_enabled = 0;
 	std::array<uint8, 32> m_account_password_cache{};

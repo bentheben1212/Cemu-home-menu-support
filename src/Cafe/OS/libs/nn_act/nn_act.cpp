@@ -186,7 +186,8 @@ void nnActExport_CreateConsoleAccount(PPCInterpreter_t* hCPU)
 void nnActExport_GetNumOfAccounts(PPCInterpreter_t* hCPU)
 {
 	cemuLog_logDebug(LogType::Force, "nn_act.GetNumOfAccounts()");
-	osLib_returnFromFunction(hCPU, numAccounts); // account count
+	uint8 count = iosu::act::GetNumOfAccounts();
+	osLib_returnFromFunction(hCPU, count != 0 ? count : numAccounts); // account count
 }
 
 void nnActExport_IsSlotOccupied(PPCInterpreter_t* hCPU)
@@ -402,11 +403,23 @@ void nnActExport_GetMiiEx(PPCInterpreter_t* hCPU)
 	osLib_returnFromFunction(hCPU, r);
 }
 
+// GetMiiImageEx(uint32* imageSizeOut, void* buffer, uint32 bufferSize, ACTMiiImageType type, uint8 slot)
 void nnActExport_GetMiiImageEx(PPCInterpreter_t* hCPU)
 {
-	cemuLog_logDebug(LogType::Force, "GetMiiImageEx unimplemented");
-
-	osLib_returnFromFunction(hCPU, 0);
+	ppcDefineParamMEMPTR(imageSizeOut, uint32be, 0);
+	ppcDefineParamU32(bufferSize, 2);
+	ppcDefineParamU32(imageType, 3);
+	ppcDefineParamU8(slot, 4);
+	uint32 r = iosu::act::GetMiiImage(slot);
+	if (imageSizeOut)
+		*imageSizeOut = 0;
+	static uint32 s_logCount = 0;
+	if (s_logCount < 8)
+	{
+		s_logCount++;
+		cemuLog_log(LogType::Force, "nn_act.GetMiiImageEx(type {}, slot {}, buffer size 0x{:x}) -> 0x{:08x}: no Mii image (they come from the account server) (LR 0x{:08x})", imageType, slot, bufferSize, r, hCPU->spr.LR);
+	}
+	osLib_returnFromFunction(hCPU, r);
 }
 
 void nnActExport_GetMiiName(PPCInterpreter_t* hCPU)
@@ -560,15 +573,13 @@ void nnActExport_GetParentalControlSlotNoEx(PPCInterpreter_t* hCPU)
 
 void nnActExport_GetDefaultAccount(PPCInterpreter_t* hCPU)
 {
-	// todo
-	cemuLog_logDebug(LogType::Force, "GetDefaultAccount(): Return 1?");
-	osLib_returnFromFunction(hCPU, 1);
+	osLib_returnFromFunction(hCPU, iosu::act::GetDefaultAccountSlot());
 }
 
 void nnActExport_GetSlotNo(PPCInterpreter_t* hCPU)
 {
-	// id of active account
-	osLib_returnFromFunction(hCPU, 1); // 1 is the first slot (0 is invalid)
+	// slot of the current (loaded) account, 1 is the first slot (0 is invalid)
+	osLib_returnFromFunction(hCPU, iosu::act::getCurrentAccountSlot());
 }
 
 void nnActExport_GetSlotNoEx(PPCInterpreter_t* hCPU)
@@ -685,6 +696,103 @@ void nnActExport_AcquirePrincipalIdByAccountId(PPCInterpreter_t* hCPU)
 
 namespace nn::act
 {
+	/* account management, used by the Wii U Menu */
+
+	static void _LogAccountCall(std::string_view msg)
+	{
+		// first calls only, these are polled every frame by some titles
+		static uint32 s_count = 0;
+		if (s_count < 48)
+		{
+			s_count++;
+			cemuLog_log(LogType::Force, "nn_act.{}", msg);
+		}
+	}
+
+	uint32 LoadConsoleAccount(uint8 slot, uint32 loadOption, const char* password, bool isTimeoutRequired)
+	{
+		return iosu::act::LoadConsoleAccount(slot, loadOption, password && *password, isTimeoutRequired);
+	}
+
+	uint32 UnloadConsoleAccount()
+	{
+		return iosu::act::UnloadConsoleAccount();
+	}
+
+	bool IsPasswordCacheEnabledEx(uint8 slot)
+	{
+		return iosu::act::IsPasswordCacheEnabled(slot);
+	}
+
+	bool IsServerAccountActiveEx(uint8 slot)
+	{
+		return iosu::act::IsServerAccountActive(slot);
+	}
+
+	bool IsServerAccountDeletedEx(uint8 slot)
+	{
+		return iosu::act::IsServerAccountDeleted(slot);
+	}
+
+	uint32 SetDefaultAccount(uint8 slot)
+	{
+		uint32 r = iosu::act::SetDefaultAccountSlot(slot);
+		_LogAccountCall(fmt::format("SetDefaultAccount({}) -> 0x{:08x}", slot, r));
+		return r;
+	}
+
+	uint32 GetBirthdayEx(uint16be* year, uint8* month, uint8* day, uint8 slot)
+	{
+		uint16 y = 0;
+		uint8 m = 0, d = 0;
+		uint32 r = iosu::act::GetBirthday(slot, y, m, d);
+		if (year)
+			*year = y;
+		if (month)
+			*month = m;
+		if (day)
+			*day = d;
+		return r;
+	}
+
+	uint32 GetLastAuthenticationResultEx(uint8 slot)
+	{
+		return iosu::act::GetLastAuthenticationResult(slot);
+	}
+
+	uint32 GetHostServerSettingsEx(uint32be* nnasType, uint32be* nfsType, uint8* nfsNo, uint8 slot)
+	{
+		uint32 nnas = 0, nfs = 0;
+		uint8 no = 0;
+		uint32 r = iosu::act::GetHostServerSettings(slot, nnas, nfs, no);
+		if (nnasType)
+			*nnasType = nnas;
+		if (nfsType)
+			*nfsType = nfs;
+		if (nfsNo)
+			*nfsNo = no;
+		return r;
+	}
+
+	uint32 AcquireAccountToken()
+	{
+		uint32 r = iosu::act::AcquireAccountToken();
+		_LogAccountCall(fmt::format("AcquireAccountToken() -> 0x{:08x}{}", r, r != 0 ? " (offline account or online play off)" : ""));
+		return r;
+	}
+
+	uint32 Cancel()
+	{
+		return 0;
+	}
+
+	uint32 Finalize()
+	{
+		if (g_initializeCount > 0)
+			g_initializeCount--;
+		return 0;
+	}
+
 	class : public COSModule
 	{
 		public:
@@ -746,6 +854,18 @@ namespace nn::act
 			osLib_addFunction("nn_act", "GetParentalControlSlotNoEx__Q2_2nn3actFPUcUc", nnActExport_GetParentalControlSlotNoEx);
 
 			osLib_addFunction("nn_act", "GetDefaultAccount__Q2_2nn3actFv", nnActExport_GetDefaultAccount);
+			cafeExportRegisterFunc(SetDefaultAccount, "nn_act", "SetDefaultAccount__Q2_2nn3actFUc", LogType::Placeholder);
+			cafeExportRegisterFunc(LoadConsoleAccount, "nn_act", "LoadConsoleAccount__Q2_2nn3actFUc13ACTLoadOptionPCcb", LogType::Placeholder);
+			cafeExportRegisterFunc(UnloadConsoleAccount, "nn_act", "UnloadConsoleAccount__Q2_2nn3actFv", LogType::Placeholder);
+			cafeExportRegisterFunc(IsPasswordCacheEnabledEx, "nn_act", "IsPasswordCacheEnabledEx__Q2_2nn3actFUc", LogType::Placeholder);
+			cafeExportRegisterFunc(IsServerAccountActiveEx, "nn_act", "IsServerAccountActiveEx__Q2_2nn3actFUc", LogType::Placeholder);
+			cafeExportRegisterFunc(IsServerAccountDeletedEx, "nn_act", "IsServerAccountDeletedEx__Q2_2nn3actFUc", LogType::Placeholder);
+			cafeExportRegisterFunc(GetBirthdayEx, "nn_act", "GetBirthdayEx__Q2_2nn3actFPUsPUcT2Uc", LogType::Placeholder);
+			cafeExportRegisterFunc(GetLastAuthenticationResultEx, "nn_act", "GetLastAuthenticationResultEx__Q2_2nn3actFUc", LogType::Placeholder);
+			cafeExportRegisterFunc(GetHostServerSettingsEx, "nn_act", "GetHostServerSettings__Q2_2nn3actFP11ACTNnasTypeP10ACTNfsTypePUcUc", LogType::Placeholder);
+			cafeExportRegisterFunc(AcquireAccountToken, "nn_act", "AcquireAccountToken__Q2_2nn3actFv", LogType::Placeholder);
+			cafeExportRegisterFunc(Cancel, "nn_act", "Cancel__Q2_2nn3actFv", LogType::Placeholder);
+			cafeExportRegisterFunc(Finalize, "nn_act", "Finalize__Q2_2nn3actFv", LogType::Placeholder);
 
 			osLib_addFunction("nn_act", "AcquireEcServiceToken__Q2_2nn3actFPc", nnActExport_AcquireEcServiceToken);
 			osLib_addFunction("nn_act", "AcquireNexServiceToken__Q2_2nn3actFP26ACTNexAuthenticationResultUi", nnActExport_AcquireNexServiceToken);

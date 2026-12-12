@@ -10,6 +10,8 @@
 #include "openssl/sha.h" /* SHA256_DIGEST_LENGTH */
 #include "Cafe/Account/Account.h"
 #include "config/ActiveSettings.h"
+#include "config/CemuConfig.h"
+#include "config/LaunchSettings.h"
 #include "util/helpers/helpers.h"
 
 #include "Cemu/napi/napi.h"
@@ -54,6 +56,18 @@ struct actAccountData_t
 	// Mii
 	FFLData_t miiData;
 	uint16le miiNickname[ACT_NICKNAME_LENGTH];
+	// profile
+	uint16 birthYear;
+	uint8 birthMonth;
+	uint8 birthDay;
+	uint8 gender;
+	bool passwordCacheEnabled;
+	// server account state (from account.dat, only meaningful for NNID accounts)
+	uint32 lastAuthenticationResult;
+	bool serverAccountDeleted;
+	uint32 nnasType;
+	uint32 nfsType;
+	uint8 nfsNo;
 
 	bool IsNetworkAccount() const
 	{
@@ -65,6 +79,17 @@ struct actAccountData_t
 
 actAccountData_t _actAccountData[IOSU_ACT_ACCOUNT_MAX_COUNT] = {};
 bool _actAccountDataInitialized = false;
+static uint8 s_actNumAccounts = 0;
+static std::atomic<uint8> s_actCurrentSlot = 1; // set by LoadConsoleAccount. Slot 1 is the account selected in Cemu
+static std::atomic<uint8> s_actDefaultSlot = 1;
+
+static uint32 _ParseAccountHexValue(const Account& account, std::string_view key, uint32 defaultValue)
+{
+	std::string_view v = account.GetStorageValue(key);
+	if (v.empty())
+		return defaultValue;
+	return (uint32)strtoul(std::string(v).c_str(), nullptr, 16);
+}
 
 void FillAccountData(const Account& account, const bool online_enabled, int index)
 {
@@ -91,6 +116,18 @@ void FillAccountData(const Account& account, const bool online_enabled, int inde
 	// Mii
 	std::copy(account.GetMiiData().begin(), account.GetMiiData().end(), (uint8*)&data.miiData);
 	std::copy(account.GetMiiName().begin(), account.GetMiiName().end(), data.miiNickname);
+	// profile
+	data.birthYear = account.GetBirthYear();
+	data.birthMonth = account.GetBirthMonth();
+	data.birthDay = account.GetBirthDay();
+	data.gender = account.GetGender();
+	data.passwordCacheEnabled = account.IsPasswordCacheEnabled();
+	// server account state
+	data.lastAuthenticationResult = _ParseAccountHexValue(account, "LastAuthenticationResult", 0);
+	data.serverAccountDeleted = _ParseAccountHexValue(account, "IsServerAccountDeleted", 0) != 0;
+	data.nnasType = _ParseAccountHexValue(account, "NnasType", 0);
+	data.nfsType = _ParseAccountHexValue(account, "NfsType", 0);
+	data.nfsNo = (uint8)_ParseAccountHexValue(account, "NfsNo", 1);
 		
 	// if online mode is disabled, make all accounts offline
 	if(!online_enabled)
@@ -110,22 +147,33 @@ void iosuAct_loadAccounts()
 	const bool online_enabled = ActiveSettings::IsOnlineEnabled();
 	const auto persistent_id = ActiveSettings::GetPersistentId();
 
-	// first account is always our selected one
+	// slot 1 is always the account selected in Cemu (it is the default and current account), the other accounts in
+	// mlc01/usr/save/system/act follow in persistent ID order. Only the selected account can be online
 	int counter = 0;
 	const auto& first_acc = Account::GetAccount(persistent_id);
 	FillAccountData(first_acc, online_enabled, counter);
 	++counter;
-	// enable multiple accounts for cafe functions (badly tested)
-	//for (const auto& account : Account::GetAccounts())
-	//{
-	//	if (first_acc.GetPersistentId() != account.GetPersistentId())
-	//	{
-	//		FillAccountData(account, online_enabled, counter);
-	//		++counter;
-	//	}
-	//}
+	std::vector<const Account*> others;
+	for (const auto& account : Account::GetAccounts())
+	{
+		if (account.GetPersistentId() != first_acc.GetPersistentId())
+			others.emplace_back(&account);
+	}
+	std::sort(others.begin(), others.end(), [](const Account* a, const Account* b) { return a->GetPersistentId() < b->GetPersistentId(); });
+	for (const Account* account : others)
+	{
+		if (counter >= IOSU_ACT_ACCOUNT_MAX_COUNT)
+			break;
+		FillAccountData(*account, false, counter);
+		++counter;
+	}
+	s_actNumAccounts = (uint8)counter;
+	s_actCurrentSlot = 1;
+	s_actDefaultSlot = 1;
 
 	cemuLog_log(LogType::Force, "IOSU_ACT: using account {} in first slot", boost::nowide::narrow(first_acc.GetMiiName()));
+	for (int i = 1; i < counter; i++)
+		cemuLog_log(LogType::Force, "IOSU_ACT: account {:08x} in slot {}", _actAccountData[i].persistentId, i + 1);
 	
 	_actAccountDataInitialized = true;
 }
@@ -155,9 +203,9 @@ uint32 iosuAct_acquirePrincipalIdByAccountId(const char* nnid, uint32* pid)
 sint32 iosuAct_getAccountIndexBySlot(uint8 slot)
 {
 	if (slot == iosu::act::ACT_SLOT_CURRENT)
-		return 0;
+		return s_actCurrentSlot - 1;
 	if (slot == 0xFF)
-		return 0; // ?
+		return s_actCurrentSlot - 1; // ?
 	cemu_assert_debug(slot != 0);
 	cemu_assert_debug(slot <= IOSU_ACT_ACCOUNT_MAX_COUNT);
 	return slot - 1;
@@ -165,8 +213,9 @@ sint32 iosuAct_getAccountIndexBySlot(uint8 slot)
 
 uint32 iosuAct_getAccountIdOfCurrentAccount()
 {
-	cemu_assert_debug(_actAccountData[0].isValid);
-	return _actAccountData[0].persistentId;
+	uint8 index = s_actCurrentSlot - 1;
+	cemu_assert_debug(_actAccountData[index].isValid);
+	return _actAccountData[index].persistentId;
 }
 
 // IOSU act API interface
@@ -389,7 +438,7 @@ namespace iosu
 
 		uint8 getCurrentAccountSlot()
 		{
-			return 1;
+			return s_actCurrentSlot;
 		}
 
 		actAccountData_t* GetAccountBySlotNo(uint8 slotNo)
@@ -603,6 +652,141 @@ namespace iosu
 				returnCode = 0x80000000; // todo - proper error codes
 			}
 			return returnCode;
+		}
+
+		/* account management (nn_act functions used by the Wii U Menu) */
+
+		uint8 GetNumOfAccounts()
+		{
+			return s_actNumAccounts;
+		}
+
+		uint8 GetDefaultAccountSlot()
+		{
+			return s_actDefaultSlot;
+		}
+
+		// the default account is the one Cemu starts with: the account selected in Cemu's settings
+		uint32 SetDefaultAccountSlot(uint8 slot)
+		{
+			uint32 persistentId;
+			{
+				LockedAccount account(slot);
+				if (!account)
+					return ACTResult_AccountDoesNotExist;
+				persistentId = account->persistentId;
+			}
+			if (slot != ACT_SLOT_CURRENT)
+				s_actDefaultSlot = slot;
+			if (LaunchSettings::GetPersistentId().has_value() || GetConfig().account.m_persistent_id == persistentId)
+				return ACTResult_Ok;
+			cemuLog_log(LogType::Force, "IOSU_ACT: default account is now {:08x} (slot {}), Cemu will start with it", persistentId, slot);
+			GetConfig().account.m_persistent_id = persistentId;
+			GetConfigHandle().Save();
+			return ACTResult_Ok;
+		}
+
+		uint32 LoadConsoleAccount(uint8 slot, uint32 loadOption, bool hasPassword, bool isTimeoutRequired)
+		{
+			uint32 persistentId;
+			{
+				LockedAccount account(slot);
+				if (!account)
+				{
+					cemuLog_log(LogType::Force, "IOSU_ACT: LoadConsoleAccount(slot {}): no such account", slot);
+					return ACTResult_AccountDoesNotExist;
+				}
+				persistentId = account->persistentId;
+			}
+			if (slot != ACT_SLOT_CURRENT && slot != s_actCurrentSlot)
+			{
+				s_actCurrentSlot = slot; // games started afterwards run as this user (save data in /vol/save/<persistent ID>)
+				cemuLog_log(LogType::Force, "IOSU_ACT: LoadConsoleAccount: switched to account {:08x} (slot {}, option {}, password {}, {})", persistentId, slot, loadOption, hasPassword ? "given" : "none", isTimeoutRequired);
+			}
+			else
+				cemuLog_log(LogType::Force, "IOSU_ACT: LoadConsoleAccount: account {:08x} (slot {}, option {})", persistentId, s_actCurrentSlot.load(), loadOption);
+			return ACTResult_Ok;
+		}
+
+		uint32 UnloadConsoleAccount()
+		{
+			// the current account stays selected: titles query the current slot without loading an account themselves
+			cemuLog_log(LogType::Force, "IOSU_ACT: UnloadConsoleAccount (slot {})", s_actCurrentSlot.load());
+			return ACTResult_Ok;
+		}
+
+		bool IsPasswordCacheEnabled(uint8 slot)
+		{
+			LockedAccount account(slot);
+			return account && account->passwordCacheEnabled;
+		}
+
+		// an NNID account that is signed in to the server. Only with online play enabled for it
+		bool IsServerAccountActive(uint8 slot)
+		{
+			LockedAccount account(slot);
+			return account && account->IsNetworkAccount() && !account->serverAccountDeleted;
+		}
+
+		bool IsServerAccountDeleted(uint8 slot)
+		{
+			LockedAccount account(slot);
+			return account && account->serverAccountDeleted;
+		}
+
+		uint32 GetBirthday(uint8 slot, uint16& year, uint8& month, uint8& day)
+		{
+			LockedAccount account(slot);
+			if (!account)
+				return ACTResult_AccountDoesNotExist;
+			year = account->birthYear;
+			month = account->birthMonth;
+			day = account->birthDay;
+			return ACTResult_Ok;
+		}
+
+		// the result of the last sign-in to the account server, 0 for offline accounts
+		uint32 GetLastAuthenticationResult(uint8 slot)
+		{
+			LockedAccount account(slot);
+			if (!account)
+				return ACTResult_AccountDoesNotExist;
+			if (!account->IsNetworkAccount())
+				return ACTResult_Ok;
+			return account->lastAuthenticationResult;
+		}
+
+		uint32 GetHostServerSettings(uint8 slot, uint32& nnasType, uint32& nfsType, uint8& nfsNo)
+		{
+			LockedAccount account(slot);
+			if (!account)
+				return ACTResult_AccountDoesNotExist;
+			nnasType = account->nnasType;
+			nfsType = account->nfsType;
+			nfsNo = account->nfsNo;
+			return ACTResult_Ok;
+		}
+
+		// signs the current account in to the account server. Offline accounts (and all accounts while online play is
+		// off) fail with "not a network account"
+		uint32 AcquireAccountToken()
+		{
+			LockedAccount account(ACT_SLOT_CURRENT);
+			if (!account)
+				return ACTResult_AccountDoesNotExist;
+			if (!account->IsNetworkAccount())
+				return ACTResult_NotANetworkAccount;
+			return ACTResult_Ok;
+		}
+
+		// Mii images (face pictures) come from the account server for NNID accounts. None are available here, so this
+		// reports "not a network account" like the console does for an offline account. The caller then draws the Mii
+		uint32 GetMiiImage(uint8 slot)
+		{
+			LockedAccount account(slot);
+			if (!account)
+				return ACTResult_AccountDoesNotExist;
+			return ACTResult_NotANetworkAccount;
 		}
 
 		class ActService : public iosu::nn::IPCService

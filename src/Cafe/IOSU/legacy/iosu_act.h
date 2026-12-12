@@ -55,6 +55,21 @@ namespace iosu
 
 		static constexpr uint8 ACT_SLOT_CURRENT = 0xFE;
 
+		// account management, return values are nn::Result codes
+		uint8 GetNumOfAccounts();
+		uint8 GetDefaultAccountSlot();
+		uint32 SetDefaultAccountSlot(uint8 slot);
+		uint32 LoadConsoleAccount(uint8 slot, uint32 loadOption, bool hasPassword, bool isTimeoutRequired);
+		uint32 UnloadConsoleAccount();
+		bool IsPasswordCacheEnabled(uint8 slot);
+		bool IsServerAccountActive(uint8 slot);
+		bool IsServerAccountDeleted(uint8 slot);
+		uint32 GetBirthday(uint8 slot, uint16& year, uint8& month, uint8& day);
+		uint32 GetLastAuthenticationResult(uint8 slot);
+		uint32 GetHostServerSettings(uint8 slot, uint32& nnasType, uint32& nfsType, uint8& nfsNo);
+		uint32 AcquireAccountToken();
+		uint32 GetMiiImage(uint8 slot);
+
 		void Initialize();
 		void Stop();
 	}
