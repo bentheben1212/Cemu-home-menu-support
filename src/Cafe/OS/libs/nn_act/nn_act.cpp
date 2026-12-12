@@ -760,6 +760,24 @@ namespace nn::act
 		return iosu::act::IsServerAccountDeleted(slot);
 	}
 
+	// accounts Cemu knows about always exist on disk, so they count as committed
+	bool IsCommittedEx(uint8 slot)
+	{
+		uint32 persistentId = 0;
+		bool committed = iosu::act::GetPersistentId(slot, &persistentId) && persistentId != 0;
+		_LogAccountCall(fmt::format("IsCommittedEx({}) -> {}", slot, committed));
+		return committed;
+	}
+
+	// a per-console value derived from the device id. Cemu has no device id, so a fixed value is used
+	uint32 GetDeviceHash(uint64be* hashOut)
+	{
+		if (!hashOut)
+			return 0xC0712F00; // invalid value
+		*hashOut = 0x00C3A4D5E6F70819ULL;
+		return 0;
+	}
+
 	uint32 SetDefaultAccount(uint8 slot)
 	{
 		uint32 r = iosu::act::SetDefaultAccountSlot(slot);
@@ -886,6 +904,8 @@ namespace nn::act
 			cafeExportRegisterFunc(IsPasswordCacheEnabledEx, "nn_act", "IsPasswordCacheEnabledEx__Q2_2nn3actFUc", LogType::Placeholder);
 			cafeExportRegisterFunc(IsServerAccountActiveEx, "nn_act", "IsServerAccountActiveEx__Q2_2nn3actFUc", LogType::Placeholder);
 			cafeExportRegisterFunc(IsServerAccountDeletedEx, "nn_act", "IsServerAccountDeletedEx__Q2_2nn3actFUc", LogType::Placeholder);
+			cafeExportRegisterFunc(IsCommittedEx, "nn_act", "IsCommittedEx__Q2_2nn3actFUc", LogType::Placeholder);
+			cafeExportRegisterFunc(GetDeviceHash, "nn_act", "GetDeviceHash__Q2_2nn3actFPUL", LogType::Placeholder);
 			cafeExportRegisterFunc(GetBirthdayEx, "nn_act", "GetBirthdayEx__Q2_2nn3actFPUsPUcT2Uc", LogType::Placeholder);
 			cafeExportRegisterFunc(GetLastAuthenticationResultEx, "nn_act", "GetLastAuthenticationResultEx__Q2_2nn3actFUc", LogType::Placeholder);
 			cafeExportRegisterFunc(GetHostServerSettingsEx, "nn_act", "GetHostServerSettings__Q2_2nn3actFP11ACTNnasTypeP10ACTNfsTypePUcUc", LogType::Placeholder);

@@ -7,6 +7,7 @@
 #include "Cafe/OS/libs/coreinit/coreinit_Misc.h"
 #include "Cafe/TitleList/TitleList.h"
 #include "Cafe/OS/libs/nn_acp/nn_acp.h"
+#include "Common/SysAllocator.h"
 
 typedef struct  
 {
@@ -329,10 +330,41 @@ void cbDeserializeArg_MiiMaker(deserializedArg_t* deserializedArg, void* customP
 	}
 }
 
+// Mii Maker launch request (mode, account slot, Mii). Copy data (sys args) are not passed between titles yet, so the
+// request is kept here and handed to Mii Maker through _SYSGetMiiStudioArgs when it starts
+static struct
+{
+	bool pending = false;
+	uint32 mode = 0;
+	uint32 slotId = 0;
+	bool hasMii = false;
+	std::array<uint8, 0x60> mii{};
+}s_miiStudioRequest;
+static SysAllocator<uint8, 0x60> s_miiStudioMiiBuffer;
+
+// result passed by _SYSReturnToCallerWithStandardResult, read by the caller through SYSGetStandardResult
+static bool s_hasStandardResult = false;
+static uint32 s_standardResult = 0;
+
 sint32 _SYSGetMiiStudioArgs(sysMiiStudioArguments2_t* miiStudioArgs)
 {
+	if (s_miiStudioRequest.pending)
+	{
+		memset(miiStudioArgs, 0, sizeof(sysMiiStudioArguments2_t));
+		miiStudioArgs->mode = s_miiStudioRequest.mode;
+		miiStudioArgs->slot_id = s_miiStudioRequest.slotId;
+		if (s_miiStudioRequest.hasMii)
+		{
+			memcpy(s_miiStudioMiiBuffer.GetPtr(), s_miiStudioRequest.mii.data(), 0x60);
+			miiStudioArgs->mii = s_miiStudioMiiBuffer.GetPtr();
+			miiStudioArgs->miiSize = 0x60;
+		}
+		cemuLog_log(LogType::Force, "_SYSGetMiiStudioArgs: mode {}, slot {}, mii {}", s_miiStudioRequest.mode, s_miiStudioRequest.slotId, s_miiStudioRequest.hasMii ? "passed" : "none");
+		return 0;
+	}
 	_unpackSysWorkaround();
 	_deserializeArgs(miiStudioArgs, sizeof(sysMiiStudioArguments2_t), cbDeserializeArg_MiiMaker);
+	cemuLog_log(LogType::Force, "_SYSGetMiiStudioArgs: no launch request, mode {}", (uint32)miiStudioArgs->mode);
 	return 0;
 }
 
@@ -431,38 +463,71 @@ void sysappExport__SYSGetSystemApplicationTitleId(PPCInterpreter_t* hCPU)
 	osLib_returnFromFunction64(hCPU, titleId);
 }
 
-void __LaunchMiiMaker(sysMiiStudioArguments_t* args, uint32 platformRegion)
+namespace sysapp
 {
-	coreinit::__OSClearCopyData();
-	if (args)
-	{
-		_SYSSerializeStandardArgsIn(&args->standardArguments);
-		SYSSerializeSysArgs("mode", (char*)&args->mode, 4);
-		SYSSerializeSysArgs("slot_id", (char*)&args->slot_id, 4);
-		if(args->mii)
-			SYSSerializeSysArgs("mii", (char*)args->mii.GetPtr(), 0x60);
-	}
-	_SYSAppendCallerInfo();
-	uint64 titleIdToLaunch = _SYSGetSystemApplicationTitleIdByProdArea(4, platformRegion);
-	cemu_assert_unimplemented();
+	uint32 SYSReturnToCaller(void* result);
+	uint32 _SYSSwitchToTitleForMiiStudio(uint64 titleId);
 }
 
-void _SYSLaunchMiiStudio(sysMiiStudioArguments_t* args)
+// launches Mii Maker. The Wii U Menu's "Edit Mii" in the user settings uses _SYSLaunchMiiStudioDirect with the
+// account slot of the user whose Mii is edited
+static uint32 __LaunchMiiMaker(const char* funcName, sysMiiStudioArguments_t* args, uint32 platformRegion)
 {
-	__LaunchMiiMaker(args, (uint32)CafeSystem::GetPlatformRegion());
+	MPTR argsAddr = MEMPTR<void>(args).GetMPTR();
+	std::string dump;
+	if (args && memory_isAddressRangeAccessible(argsAddr, 0x20))
+	{
+		for (sint32 i = 0; i < 0x20; i++)
+			dump += fmt::format("{:02x}{}", ((uint8*)args)[i], (i % 4) == 3 ? " " : "");
+	}
+	cemuLog_log(LogType::Force, "{}(0x{:08x}) (LR 0x{:08x}) args: {}", funcName, argsAddr, PPCInterpreter_getCurrentInstance()->spr.LR, dump);
+
+	s_miiStudioRequest = {};
+	s_miiStudioRequest.pending = true;
+	if (args && memory_isAddressRangeAccessible(argsAddr, sizeof(sysMiiStudioArguments_t)))
+	{
+		s_miiStudioRequest.mode = args->mode;
+		s_miiStudioRequest.slotId = args->slot_id;
+		MPTR miiAddr = args->mii.GetMPTR();
+		if (miiAddr != 0 && memory_isAddressRangeAccessible(miiAddr, 0x60))
+		{
+			memcpy(s_miiStudioRequest.mii.data(), args->mii.GetPtr(), 0x60);
+			s_miiStudioRequest.hasMii = true;
+		}
+	}
+	cemuLog_log(LogType::Force, "{}: mode {}, slot {}, mii {}", funcName, s_miiStudioRequest.mode, s_miiStudioRequest.slotId, s_miiStudioRequest.hasMii ? "passed" : "none");
+	s_hasStandardResult = false;
+	coreinit::__OSClearCopyData();
+	return sysapp::_SYSSwitchToTitleForMiiStudio(_SYSGetSystemApplicationTitleIdByProdArea(4, platformRegion));
 }
 
 void sysappExport__SYSLaunchMiiStudio(PPCInterpreter_t* hCPU)
 {
 	ppcDefineParamStructPtr(args, sysMiiStudioArguments_t, 0);
-	_SYSLaunchMiiStudio(args);
+	uint32 r = __LaunchMiiMaker("_SYSLaunchMiiStudio", args, (uint32)CafeSystem::GetPlatformRegion());
+	osLib_returnFromFunction(hCPU, r);
 }
 
+void sysappExport__SYSLaunchMiiStudioDirect(PPCInterpreter_t* hCPU)
+{
+	ppcDefineParamStructPtr(args, sysMiiStudioArguments_t, 0);
+	uint32 r = __LaunchMiiMaker("_SYSLaunchMiiStudioDirect", args, (uint32)CafeSystem::GetPlatformRegion());
+	osLib_returnFromFunction(hCPU, r);
+}
+
+// called by system applications launched with a request (e.g. Mii Maker from "Edit Mii") when they are done
 void sysappExport__SYSReturnToCallerWithStandardResult(PPCInterpreter_t* hCPU)
 {
-	ppcDefineParamU32BEPtr(resultPtr, 0);
-	cemuLog_log(LogType::Force, "_SYSReturnToCallerWithStandardResult(0x{:08x}) result: 0x{:08x}", hCPU->gpr[3], (uint32)*resultPtr);
-	while (true) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	MPTR resultAddr = hCPU->gpr[3];
+	uint32 result = 0;
+	if (resultAddr != 0 && memory_isAddressRangeAccessible(resultAddr, 4))
+		result = *(uint32be*)memory_getPointerFromVirtualOffset(resultAddr);
+	cemuLog_log(LogType::Force, "_SYSReturnToCallerWithStandardResult(0x{:08x}) result: 0x{:08x} (LR 0x{:08x})", resultAddr, result, hCPU->spr.LR);
+	s_standardResult = result;
+	s_hasStandardResult = true;
+	s_miiStudioRequest.pending = false;
+	uint32 r = sysapp::SYSReturnToCaller(nullptr);
+	osLib_returnFromFunction(hCPU, r);
 }
 
 void sysappExport__SYSGetEShopArgs(PPCInterpreter_t* hCPU)
@@ -595,12 +660,13 @@ uint32 _SYSGetAccountArgs(SysAccountArgs18* argsOut)
 
 void sysappExport_SYSGetStandardResult(PPCInterpreter_t* hCPU)
 {
-	cemuLog_logDebug(LogType::Force, "SYSGetStandardResult(0x{:08x},0x{:08x},0x{:08x})", hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5]);
-	memset(memory_getPointerFromVirtualOffset(hCPU->gpr[3]), 0, 4);
-
-	// r3 = uint32be* output
-	// r4 = pointer to data to parse?
-	// r5 = size to parse?
+	// r3 = uint32be* output, r4/r5 = data and size to parse (unknown)
+	uint32 result = s_hasStandardResult ? s_standardResult : 0;
+	static uint32 s_logCount = 0;
+	if (s_logCount++ < 16)
+		cemuLog_log(LogType::Force, "SYSGetStandardResult(0x{:08x}, 0x{:08x}, 0x{:08x}) -> 0x{:08x}{} (LR 0x{:08x})", hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5], result, s_hasStandardResult ? "" : " (none stored)", hCPU->spr.LR);
+	if (hCPU->gpr[3] != 0)
+		*(uint32be*)memory_getPointerFromVirtualOffset(hCPU->gpr[3]) = result;
 
 	osLib_returnFromFunction(hCPU, 0);
 }
@@ -652,6 +718,7 @@ namespace sysapp
 			return;
 		}
 		cemuLog_log(LogType::Force, "SYSLaunchMenu: Switching from {:016x} to Wii U Menu {:016x}", CafeSystem::GetForegroundTitleId(), menuTitleId);
+		s_miiStudioRequest.pending = false;
 		coreinit::__OSClearCopyData();
 		_SYSAppendCallerInfo();
 		coreinit::__LaunchByTitleId(menuTitleId, 0, nullptr);
@@ -701,6 +768,11 @@ namespace sysapp
 		_SYSAppendCallerInfo();
 		coreinit::__LaunchByTitleId(titleId, 0, nullptr); // records the current title as the caller (main app) of applets
 		return 0;
+	}
+
+	uint32 _SYSSwitchToTitleForMiiStudio(uint64 titleId)
+	{
+		return _SYSSwitchToTitle("_SYSLaunchMiiStudio", titleId);
 	}
 
 	uint32 _SYSSwitchTo(sint32 pfid)
@@ -1056,6 +1128,7 @@ namespace sysapp
 		void RPLMapped() override
 		{
 			osLib_addFunction("sysapp", "_SYSLaunchMiiStudio", sysappExport__SYSLaunchMiiStudio);
+			osLib_addFunction("sysapp", "_SYSLaunchMiiStudioDirect", sysappExport__SYSLaunchMiiStudioDirect);
 			osLib_addFunction("sysapp", "_SYSGetMiiStudioArgs", sysappExport__SYSGetMiiStudioArgs);
 			osLib_addFunction("sysapp", "_SYSGetSettingsArgs", sysappExport__SYSGetSettingsArgs);
 			osLib_addFunction("sysapp", "_SYSReturnToCallerWithStandardResult", sysappExport__SYSReturnToCallerWithStandardResult);
