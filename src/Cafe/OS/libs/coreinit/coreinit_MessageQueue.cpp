@@ -61,6 +61,18 @@ namespace coreinit
 			return false;
 		}
 		bool isSystemMessageQueue = (msgQueue == g_systemMessageQueue);
+		if (!isSystemMessageQueue && (msgQueue->msgArray.GetMPTR() == MPTR_NULL || msgQueue->msgCount == 0 || !msg)) [[unlikely]]
+		{
+			// not set up with OSInitMessageQueue (or overwritten). A console would crash or read garbage here
+			static uint32 s_badQueueLogCount = 0;
+			if (s_badQueueLogCount++ < 8)
+				cemuLog_log(LogType::Force, "OSReceiveMessage: queue {:08x} is not initialized (magic {:08x}, array {:08x}, capacity {}, used {}, first {}, msg {:08x}, flags {}, LR 0x{:08x}), returning false",
+					MEMPTR<OSMessageQueue>(msgQueue).GetMPTR(), (uint32)msgQueue->magic, msgQueue->msgArray.GetMPTR(), (uint32)msgQueue->msgCount, (uint32)msgQueue->usedCount,
+					(uint32)msgQueue->firstIndex, MEMPTR<OSMessage>(msg).GetMPTR(), flags, PPCInterpreter_getCurrentInstance()->spr.LR);
+			if (msg)
+				memset(msg, 0, sizeof(OSMessage));
+			return false;
+		}
 		if(isSystemMessageQueue)
 			UpdateSystemMessageQueue();
 		__OSLockScheduler(msgQueue);

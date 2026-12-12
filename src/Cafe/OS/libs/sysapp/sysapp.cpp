@@ -350,7 +350,12 @@ sint32 _SYSGetMiiStudioArgs(sysMiiStudioArguments2_t* miiStudioArgs)
 {
 	if (s_miiStudioRequest.pending)
 	{
-		memset(miiStudioArgs, 0, sizeof(sysMiiStudioArguments2_t));
+		// only the fields below are written: the size of the title's struct is not known, so nothing past them is touched
+		MPTR argsAddr = MEMPTR<void>(miiStudioArgs).GetMPTR();
+		std::string before;
+		for (sint32 i = 0; i < 0x30 && memory_isAddressRangeAccessible(argsAddr + i, 1); i++)
+			before += fmt::format("{:02x}{}", ((uint8*)miiStudioArgs)[i], (i % 4) == 3 ? " " : "");
+		cemuLog_log(LogType::Force, "_SYSGetMiiStudioArgs(0x{:08x}) (LR 0x{:08x}) buffer before: {}", argsAddr, PPCInterpreter_getCurrentInstance()->spr.LR, before);
 		miiStudioArgs->mode = s_miiStudioRequest.mode;
 		miiStudioArgs->slot_id = s_miiStudioRequest.slotId;
 		if (s_miiStudioRequest.hasMii)
