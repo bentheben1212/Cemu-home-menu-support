@@ -7,7 +7,7 @@
 #include "Cafe/OS/libs/coreinit/coreinit_Misc.h"
 #include "Cafe/TitleList/TitleList.h"
 #include "Cafe/OS/libs/nn_acp/nn_acp.h"
-#include "Common/SysAllocator.h"
+#include "Cafe/OS/libs/coreinit/coreinit_SysHeap.h"
 #include "Cafe/IOSU/legacy/iosu_act.h"
 
 typedef struct  
@@ -341,7 +341,6 @@ static struct
 	bool hasMii = false;
 	std::array<uint8, 0x60> mii{};
 }s_miiStudioRequest;
-static SysAllocator<uint8, 0x60> s_miiStudioMiiBuffer;
 
 // result passed by _SYSReturnToCallerWithStandardResult, read by the caller through SYSGetStandardResult
 static bool s_hasStandardResult = false;
@@ -356,9 +355,14 @@ sint32 _SYSGetMiiStudioArgs(sysMiiStudioArguments2_t* miiStudioArgs)
 		miiStudioArgs->slot_id = s_miiStudioRequest.slotId;
 		if (s_miiStudioRequest.hasMii)
 		{
-			memcpy(s_miiStudioMiiBuffer.GetPtr(), s_miiStudioRequest.mii.data(), 0x60);
-			miiStudioArgs->mii = s_miiStudioMiiBuffer.GetPtr();
-			miiStudioArgs->miiSize = 0x60;
+			// in the title's own system heap, which lives as long as the title
+			uint8* miiBuffer = (uint8*)coreinit::OSAllocFromSystem(0x60, 0x40);
+			if (miiBuffer)
+			{
+				memcpy(miiBuffer, s_miiStudioRequest.mii.data(), 0x60);
+				miiStudioArgs->mii = miiBuffer;
+				miiStudioArgs->miiSize = 0x60;
+			}
 		}
 		cemuLog_log(LogType::Force, "_SYSGetMiiStudioArgs: mode {}, slot {}, mii {}", s_miiStudioRequest.mode, s_miiStudioRequest.slotId, s_miiStudioRequest.hasMii ? "passed" : "none");
 		return 0;
