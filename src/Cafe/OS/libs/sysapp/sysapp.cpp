@@ -8,6 +8,7 @@
 #include "Cafe/TitleList/TitleList.h"
 #include "Cafe/OS/libs/nn_acp/nn_acp.h"
 #include "Common/SysAllocator.h"
+#include "Cafe/IOSU/legacy/iosu_act.h"
 
 typedef struct  
 {
@@ -493,6 +494,18 @@ static uint32 __LaunchMiiMaker(const char* funcName, sysMiiStudioArguments_t* ar
 		{
 			memcpy(s_miiStudioRequest.mii.data(), args->mii.GetPtr(), 0x60);
 			s_miiStudioRequest.hasMii = true;
+		}
+	}
+	// "Edit Mii" from the Wii U Menu passes only the account slot. Hand Mii Maker that account's Mii as well
+	if (!s_miiStudioRequest.hasMii && s_miiStudioRequest.slotId >= 1 && s_miiStudioRequest.slotId <= 12)
+	{
+		FFLData_t accountMii;
+		static_assert(sizeof(FFLData_t) == 0x60);
+		if (iosu::act::getMii((uint8)s_miiStudioRequest.slotId, &accountMii))
+		{
+			memcpy(s_miiStudioRequest.mii.data(), &accountMii, 0x60);
+			s_miiStudioRequest.hasMii = true;
+			cemuLog_log(LogType::Force, "{}: passing the Mii of account slot {}", funcName, s_miiStudioRequest.slotId);
 		}
 	}
 	cemuLog_log(LogType::Force, "{}: mode {}, slot {}, mii {}", funcName, s_miiStudioRequest.mode, s_miiStudioRequest.slotId, s_miiStudioRequest.hasMii ? "passed" : "none");

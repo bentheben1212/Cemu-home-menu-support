@@ -7,6 +7,8 @@
 #include "Cafe/HW/Espresso/Debugger/GDBStub.h"
 #include "ExceptionHandler.h"
 
+const char* PPCInterpreter_getCurrentHLECallName(); // PPCInterpreterHLE.cpp
+
 bool crashLogCreated = false;
 
 bool CrashLog_Create()
@@ -79,6 +81,8 @@ void ExceptionHandler_LogGeneralInfo()
         uint32 threadPtr = memory_getVirtualOffsetFromPointer(coreinit::OSGetCurrentThread());
         sprintf(dumpLine, "IP 0x%08x LR 0x%08x Thread 0x%08x", hCPU->instructionPointer, hCPU->spr.LR, threadPtr);
         CrashLog_WriteLine(dumpLine);
+        if (const char* hleName = PPCInterpreter_getCurrentHLECallName())
+            CrashLog_WriteLine(fmt::format("Crashed inside OS function: {} (called from 0x{:08x})", hleName, hCPU->spr.LR));
 
         // PPC instructions around the IP (to identify the faulting load/store and its base register)
         {

@@ -257,10 +257,29 @@ void PPCInterpreter_traceThreadUnsupportedCall(PPCInterpreter_t* hCPU, const cha
 }
 
 // calls a supported HLE function and, while a trace is active, logs it with its arguments and result
+// HLE function running on this host thread, for crash logs. -1 once it returned
+static thread_local HLEIDX s_currentHLEFunc = -1;
+
+struct HLECallScope
+{
+	HLEIDX prev;
+	HLECallScope(HLEIDX idx) : prev(s_currentHLEFunc) { s_currentHLEFunc = idx; }
+	~HLECallScope() { s_currentHLEFunc = prev; }
+};
+
+const char* PPCInterpreter_getCurrentHLECallName()
+{
+	HLEIDX idx = s_currentHLEFunc;
+	if (idx < 0 || idx >= 0x4000)
+		return nullptr;
+	return s_hleTableNames[idx].c_str();
+}
+
 void PPCInterpreter_callHLE(PPCInterpreter_t* hCPU, HLEIDX funcIndex)
 {
 	HLECALL hleCall = PPCInterpreter_getHLECall(funcIndex);
 	cemu_assert(hleCall);
+	HLECallScope hleScope(funcIndex);
 	if (coreinit::__OSIsTracedThreadRunning()) [[unlikely]]
 	{
 		uint32 r3 = hCPU->gpr[3], r4 = hCPU->gpr[4], r5 = hCPU->gpr[5], r6 = hCPU->gpr[6], lr = hCPU->spr.LR;
