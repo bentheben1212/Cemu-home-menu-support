@@ -68,6 +68,8 @@ struct actAccountData_t
 	uint32 nnasType;
 	uint32 nfsType;
 	uint8 nfsNo;
+	// Mii images (face pictures in several expressions) handed over with UpdateMii by whoever edits the Mii
+	std::array<std::vector<uint8>, 8> miiImages;
 
 	bool IsNetworkAccount() const
 	{
@@ -82,6 +84,27 @@ bool _actAccountDataInitialized = false;
 static uint8 s_actNumAccounts = 0;
 static std::atomic<uint8> s_actCurrentSlot = 1; // set by LoadConsoleAccount. Slot 1 is the account selected in Cemu
 static std::atomic<uint8> s_actDefaultSlot = 1;
+
+// Mii images are kept next to account.dat. The console's file names and format for them are not known, so these
+// are Cemu's own: the image data exactly as passed to UpdateMii
+static fs::path _GetMiiImagePath(uint32 persistentId, uint32 imageType)
+{
+	return Account::GetFileName(persistentId).parent_path() / fmt::format("cemu_miiimg{:02}.dat", imageType);
+}
+
+static void _LoadMiiImages(uint32 persistentId, std::array<std::vector<uint8>, 8>& images)
+{
+	for (uint32 i = 0; i < images.size(); i++)
+	{
+		images[i].clear();
+		std::error_code ec;
+		fs::path path = _GetMiiImagePath(persistentId, i);
+		if (!fs::exists(path, ec))
+			continue;
+		if (auto data = FileStream::LoadIntoMemory(path))
+			images[i] = std::move(*data);
+	}
+}
 
 static uint32 _ParseAccountHexValue(const Account& account, std::string_view key, uint32 defaultValue)
 {
@@ -128,6 +151,7 @@ void FillAccountData(const Account& account, const bool online_enabled, int inde
 	data.nnasType = _ParseAccountHexValue(account, "NnasType", 0);
 	data.nfsType = _ParseAccountHexValue(account, "NfsType", 0);
 	data.nfsNo = (uint8)_ParseAccountHexValue(account, "NfsNo", 1);
+	_LoadMiiImages(data.persistentId, data.miiImages);
 		
 	// if online mode is disabled, make all accounts offline
 	if(!online_enabled)
@@ -779,14 +803,85 @@ namespace iosu
 			return ACTResult_Ok;
 		}
 
-		// Mii images (face pictures) come from the account server for NNID accounts. None are available here, so this
-		// reports "not a network account" like the console does for an offline account. The caller then draws the Mii
-		uint32 GetMiiImage(uint8 slot)
+		// returns a Mii image stored by UpdateMii. Without one (the Mii was not edited in Cemu yet) this fails with
+		// "not a network account": NNID accounts would download it from the account server
+		uint32 GetMiiImage(uint8 slot, uint32 imageType, uint8* buffer, uint32 bufferSize, uint32& imageSizeOut)
 		{
+			imageSizeOut = 0;
 			LockedAccount account(slot);
 			if (!account)
 				return ACTResult_AccountDoesNotExist;
-			return ACTResult_NotANetworkAccount;
+			if (imageType >= account->miiImages.size())
+				return ACTResult_OutOfRange;
+			const auto& image = account->miiImages[imageType];
+			if (image.empty())
+				return ACTResult_NotANetworkAccount;
+			if (image.size() > bufferSize || !buffer)
+				return ACTResult_OutOfRange;
+			memcpy(buffer, image.data(), image.size());
+			imageSizeOut = (uint32)image.size();
+			return ACTResult_Ok;
+		}
+
+		static bool _WriteFileAtomic(const fs::path& path, const std::vector<uint8>& data)
+		{
+			fs::path tmpPath = path;
+			tmpPath += ".tmp";
+			{
+				std::ofstream file(tmpPath, std::ios::binary | std::ios::trunc);
+				if (!file)
+					return false;
+				file.write((const char*)data.data(), data.size());
+				if (!file)
+					return false;
+			}
+			std::error_code ec;
+			fs::rename(tmpPath, path, ec);
+			return !ec;
+		}
+
+		// replaces the account's Mii: data, name and the images rendered by the caller (empty = not given).
+		// Saved to account.dat and the image files in the account's folder
+		uint32 UpdateMii(uint8 slot, const uint8* miiData, const uint16* name, std::array<std::vector<uint8>, 8>&& images)
+		{
+			uint32 persistentId;
+			std::array<uint8, MII_FFL_STORAGE_SIZE> miiDataCopy;
+			memcpy(miiDataCopy.data(), miiData, MII_FFL_STORAGE_SIZE);
+			std::wstring nameW;
+			{
+				LockedAccount account(slot);
+				if (!account)
+					return ACTResult_AccountDoesNotExist;
+				persistentId = account->persistentId;
+				memcpy(&account->miiData, miiData, MII_FFL_STORAGE_SIZE);
+				if (name)
+				{
+					for (sint32 i = 0; i < ACT_NICKNAME_LENGTH && name[i]; i++)
+						nameW.push_back((wchar_t)name[i]);
+					for (sint32 i = 0; i < ACT_NICKNAME_LENGTH; i++)
+						account->miiNickname[i] = i < (sint32)nameW.size() ? (uint16)nameW[i] : 0;
+				}
+				for (uint32 i = 0; i < images.size(); i++)
+				{
+					if (!images[i].empty())
+						account->miiImages[i] = images[i];
+				}
+			}
+			std::error_code ec = Account::UpdateMii(persistentId, miiDataCopy, nameW);
+			if (ec)
+				cemuLog_log(LogType::Force, "IOSU_ACT: UpdateMii: saving account {:08x} failed: {}", persistentId, ec.message());
+			uint32 imageCount = 0;
+			for (uint32 i = 0; i < images.size(); i++)
+			{
+				if (images[i].empty())
+					continue;
+				if (_WriteFileAtomic(_GetMiiImagePath(persistentId, i), images[i]))
+					imageCount++;
+				else
+					cemuLog_log(LogType::Force, "IOSU_ACT: UpdateMii: writing Mii image {} of account {:08x} failed", i, persistentId);
+			}
+			cemuLog_log(LogType::Force, "IOSU_ACT: UpdateMii: account {:08x} (slot {}) Mii updated, {} images saved", persistentId, slot, imageCount);
+			return ACTResult_Ok;
 		}
 
 		class ActService : public iosu::nn::IPCService

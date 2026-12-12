@@ -183,7 +183,10 @@ std::error_code Account::Save()
 			return ec;
 	}
 		
-	path /= "account.dat";
+	// written to a temporary file first and then renamed over account.dat, so an interrupted save can't leave a
+	// truncated account file behind
+	const fs::path finalPath = path / "account.dat";
+	path /= "account.dat.tmp";
 
 	try
 	{
@@ -237,6 +240,10 @@ std::error_code Account::Save()
 		
 		file.flush();
 		file.close();
+		std::error_code renameError;
+		fs::rename(path, finalPath, renameError);
+		if (renameError)
+			return renameError;
 		return CheckValid();
 	}
 	catch (const std::system_error& e)
@@ -293,6 +300,26 @@ std::string_view Account::GetStorageValue(std::string_view key) const
 		return {};
 
 	return it->second;
+}
+
+std::error_code Account::UpdateMii(uint32 persistent_id, const std::array<uint8, 96>& mii_data, std::wstring_view mii_name)
+{
+	// reload the file so nothing but the Mii is changed, even if the cached copy is out of date
+	Account account(persistent_id);
+	if (const auto error = account.Load())
+		return error;
+	account.m_mii_data = mii_data;
+	if (!mii_name.empty())
+		account.SetMiiName(mii_name);
+	if (const auto error = account.Save())
+		return error;
+	// update the cached copy in place, so references to the account list stay valid
+	for (auto& cached : s_account_list)
+	{
+		if (cached.GetPersistentId() == persistent_id)
+			cached = account;
+	}
+	return {};
 }
 
 void Account::SetMiiName(std::wstring_view name)

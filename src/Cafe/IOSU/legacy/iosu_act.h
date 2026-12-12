@@ -68,7 +68,8 @@ namespace iosu
 		uint32 GetLastAuthenticationResult(uint8 slot);
 		uint32 GetHostServerSettings(uint8 slot, uint32& nnasType, uint32& nfsType, uint8& nfsNo);
 		uint32 AcquireAccountToken();
-		uint32 GetMiiImage(uint8 slot);
+		uint32 GetMiiImage(uint8 slot, uint32 imageType, uint8* buffer, uint32 bufferSize, uint32& imageSizeOut);
+		uint32 UpdateMii(uint8 slot, const uint8* miiData, const uint16* name, std::array<std::vector<uint8>, 8>&& images);
 
 		void Initialize();
 		void Stop();

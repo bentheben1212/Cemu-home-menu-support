@@ -407,17 +407,22 @@ void nnActExport_GetMiiEx(PPCInterpreter_t* hCPU)
 void nnActExport_GetMiiImageEx(PPCInterpreter_t* hCPU)
 {
 	ppcDefineParamMEMPTR(imageSizeOut, uint32be, 0);
+	ppcDefineParamMEMPTR(buffer, uint8, 1);
 	ppcDefineParamU32(bufferSize, 2);
 	ppcDefineParamU32(imageType, 3);
 	ppcDefineParamU8(slot, 4);
-	uint32 r = iosu::act::GetMiiImage(slot);
+	uint32 imageSize = 0;
+	uint32 r = iosu::act::GetMiiImage(slot, imageType, buffer.GetPtr(), bufferSize, imageSize);
 	if (imageSizeOut)
-		*imageSizeOut = 0;
+		*imageSizeOut = imageSize;
 	static uint32 s_logCount = 0;
 	if (s_logCount < 8)
 	{
 		s_logCount++;
-		cemuLog_log(LogType::Force, "nn_act.GetMiiImageEx(type {}, slot {}, buffer size 0x{:x}) -> 0x{:08x}: no Mii image (they come from the account server) (LR 0x{:08x})", imageType, slot, bufferSize, r, hCPU->spr.LR);
+		if (r == 0)
+			cemuLog_log(LogType::Force, "nn_act.GetMiiImageEx(type {}, slot {}, buffer size 0x{:x}) -> 0x{:x} bytes (LR 0x{:08x})", imageType, slot, bufferSize, imageSize, hCPU->spr.LR);
+		else
+			cemuLog_log(LogType::Force, "nn_act.GetMiiImageEx(type {}, slot {}, buffer size 0x{:x}) -> 0x{:08x}: no Mii image stored (LR 0x{:08x})", imageType, slot, bufferSize, r, hCPU->spr.LR);
 	}
 	osLib_returnFromFunction(hCPU, r);
 }
@@ -502,19 +507,40 @@ void nnActExport_UpdateMii(PPCInterpreter_t* hCPU)
 	if (sizeof(FFLStoreDataDepr_t) != MII_FFL_STORAGE_SIZE)
 		assert_dbg();
 
+	// UpdateMii(uint8 slot, const FFLStoreData& data, const wchar_t* name, then 8x (const void* image, uint32 size))
 	ppcDefineParamU8(slot, 0);
-	ppcDefineParamStructPtr(fflStoreData, FFLStoreDataDepr_t, 1);
-	ppcDefineParamStructPtr(uknName, uint16, 2); // mii name
-	ppcDefineParamStructPtr(uknNameR6, uint8, 3);
-	ppcDefineParamStructPtr(uknNameR7, uint8, 4);
-	ppcDefineParamStructPtr(uknNameR8, uint8, 5);
-	ppcDefineParamStructPtr(uknNameR9, uint8, 6);
-	ppcDefineParamStructPtr(uknNameR10, uint8, 7);
-	ppcDefineParamStructPtr(uknNameSP4, uint8, 8);
-	
-	cemu_assert_unimplemented();
-
-	osLib_returnFromFunction(hCPU, 0);
+	ppcDefineParamStructPtr(fflStoreData, uint8, 1);
+	ppcDefineParamStructPtr(nameBE, uint16be, 2);
+	if (!fflStoreData)
+	{
+		osLib_returnFromFunction(hCPU, BUILD_NN_RESULT(NN_RESULT_LEVEL_LVL6, NN_RESULT_MODULE_NN_ACT, 0x12F00)); // invalid value
+		return;
+	}
+	uint16 name[MII_FFL_NAME_LENGTH + 1]{};
+	if (nameBE)
+	{
+		for (sint32 i = 0; i < MII_FFL_NAME_LENGTH && nameBE[i] != 0; i++)
+			name[i] = nameBE[i];
+	}
+	std::array<std::vector<uint8>, 8> images;
+	std::string imageInfo;
+	for (uint32 i = 0; i < 8; i++)
+	{
+		uint32 imageAddr = PPCInterpreter_getCallParamU32(hCPU, 3 + i * 2);
+		uint32 imageSize = PPCInterpreter_getCallParamU32(hCPU, 4 + i * 2);
+		if (imageAddr == MPTR_NULL || imageSize == 0 || imageSize > 0x100000)
+		{
+			imageInfo += fmt::format(" [{}: none]", i);
+			continue;
+		}
+		const uint8* p = memory_getPointerFromVirtualOffset(imageAddr);
+		images[i].assign(p, p + imageSize);
+		imageInfo += fmt::format(" [{}: 0x{:x} bytes, {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}]", i, imageSize,
+			p[0], imageSize > 1 ? p[1] : 0, imageSize > 2 ? p[2] : 0, imageSize > 3 ? p[3] : 0, imageSize > 4 ? p[4] : 0, imageSize > 5 ? p[5] : 0, imageSize > 6 ? p[6] : 0, imageSize > 7 ? p[7] : 0);
+	}
+	cemuLog_log(LogType::Force, "nn_act.UpdateMii(slot {}) images:{} (LR 0x{:08x})", slot, imageInfo, hCPU->spr.LR);
+	uint32 r = iosu::act::UpdateMii(slot, fflStoreData, nameBE ? name : nullptr, std::move(images));
+	osLib_returnFromFunction(hCPU, r);
 }
 
 void nnActExport_GetUuid(PPCInterpreter_t* hCPU)

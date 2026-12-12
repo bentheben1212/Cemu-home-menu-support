@@ -82,6 +82,9 @@ public:
 	[[nodiscard]] std::string_view GetStorageValue(std::string_view key) const;
 
 	void SetMiiName(std::wstring_view name);
+
+	// replaces the Mii (data and name) of an existing account and saves its account.dat. Other fields are kept
+	static std::error_code UpdateMii(uint32 persistent_id, const std::array<uint8, 96>& mii_data, std::wstring_view mii_name);
 	void SetBirthYear(uint16 birth_year) { m_birth_year = birth_year; }
 	void SetBirthMonth(uint8 birth_month) { m_birth_month = birth_month; }
 	void SetBirthDay(uint8 birth_day) { m_birth_day = birth_day; }
