@@ -50,6 +50,16 @@ namespace coreinit
 
 	bool OSReceiveMessage(OSMessageQueue* msgQueue, OSMessage* msg, uint32 flags)
 	{
+		if (!msgQueue) [[unlikely]]
+		{
+			// a console would crash here. Log the caller and fail the receive so the title can carry on
+			static uint32 s_nullQueueLogCount = 0;
+			if (s_nullQueueLogCount++ < 8)
+				cemuLog_log(LogType::Force, "OSReceiveMessage: called with a null message queue (flags {}, LR 0x{:08x}), returning false", flags, PPCInterpreter_getCurrentInstance()->spr.LR);
+			if (msg)
+				memset(msg, 0, sizeof(OSMessage));
+			return false;
+		}
 		bool isSystemMessageQueue = (msgQueue == g_systemMessageQueue);
 		if(isSystemMessageQueue)
 			UpdateSystemMessageQueue();
