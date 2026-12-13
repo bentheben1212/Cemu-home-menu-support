@@ -8,6 +8,8 @@ on:
       - "*.md"
     branches:
       - "claude/**"
+      # builds on main save the caches every new claude/ branch can read (caches are per branch)
+      - "main"
   workflow_dispatch:
 
 concurrency:
