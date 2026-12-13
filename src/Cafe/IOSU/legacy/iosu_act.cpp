@@ -735,8 +735,10 @@ namespace iosu
 				}
 				persistentId = account->persistentId;
 			}
-			s_actAccountUnloaded = false;
-			if (s_actUserSelectionRequested.exchange(false))
+			// loading while no account is loaded is the user's pick in the menu's user selection: that is the selection a
+			// pending request asked for, so the request is done
+			const bool wasUnloaded = s_actAccountUnloaded.exchange(false);
+			if (s_actUserSelectionRequested.exchange(false) && !wasUnloaded)
 			{
 				s_actAccountUnloaded = true; // until the user picks an account (the next LoadConsoleAccount)
 				cemuLog_log(LogType::Force, "IOSU_ACT: LoadConsoleAccount(slot {}): reporting no account, so the user selection opens", slot);
@@ -1188,9 +1190,10 @@ namespace iosu
 				GetConfigHandle().Save();
 				cemuLog_log(LogType::Force, "IOSU_ACT: the deleted user was Cemu's selected account, Cemu now starts with {:08x}", newFirstId);
 			}
-			if (wasCurrent)
+			if (wasCurrent && !s_actAccountUnloaded)
 			{
-				// the signed-in user is gone: the Wii U Menu asks who is using it next
+				// the signed-in user is gone: the Wii U Menu asks who is using it next. User Settings signs the user out
+				// (UnloadConsoleAccount) before deleting, which already opens the user selection
 				RequestUserSelectionAtStart();
 			}
 			cemuLog_log(LogType::Force, "IOSU_ACT: DeleteConsoleAccount(slot {}): user {:08x} deleted, {} users left", slot, persistentId, s_actNumAccounts);
