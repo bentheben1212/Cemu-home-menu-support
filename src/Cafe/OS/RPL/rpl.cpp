@@ -1994,7 +1994,7 @@ static std::vector<fs::path> _RPLGetSystemLibraryTitleCandidates()
 }
 
 // returns the data of <fileName> (e.g. "erreula.rpl") from the firmware's system libraries title, if available
-static std::optional<std::vector<uint8>> RPLLoader_GetFirmwareLibrary(std::string_view fileName)
+std::optional<std::vector<uint8>> RPLLoader_GetFirmwareLibrary(std::string_view fileName)
 {
 	static std::mutex s_mutex;
 	static std::map<fs::path, std::unique_ptr<FSTVolume>> s_nusVolumes; // opened (decrypted) NUS titles

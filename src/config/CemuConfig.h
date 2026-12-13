@@ -421,6 +421,10 @@ struct CemuConfig
 	ConfigValue<bool> play_boot_sound{false};
 	// HOME Menu: keep the running software suspended in memory instead of restarting it (needs shared process memory, Linux only for now)
 	ConfigValue<bool> home_menu_suspend{true};
+	// "Launch Cafe OS": skip the boot sequence and start the Wii U Menu directly (quick testing)
+	ConfigValue<bool> fast_boot_wiiu_menu{false};
+	// game list: show system titles (Wii U Menu, applets, system apps). Hidden by default, "Launch Cafe OS" starts the system
+	ConfigValue<bool> game_list_show_system_titles{false};
 
 	// system libraries (see SystemLibraries.h): module name -> mode. Missing entries are Auto
 	std::map<std::string, SystemLibraryMode> system_library_modes;

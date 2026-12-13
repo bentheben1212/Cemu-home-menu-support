@@ -266,6 +266,16 @@ wxPanel* GeneralSettings2::AddGeneralPage(wxNotebook* notebook)
 			m_home_menu_suspend->Enable(false);
 #endif
 
+			m_fast_boot_wiiu_menu = new wxCheckBox(box, wxID_ANY, _("Fast boot to Wii U Menu"));
+			m_fast_boot_wiiu_menu->SetToolTip(_("\"Launch Cafe OS\" skips the console's boot sequence and starts the Wii U Menu directly.\nFor quick testing."));
+			third_row->Add(m_fast_boot_wiiu_menu, 0, botflag, 5);
+			CountRowElement();
+
+			m_game_list_show_system_titles = new wxCheckBox(box, wxID_ANY, _("Show system titles in game list"));
+			m_game_list_show_system_titles->SetToolTip(_("Lists the Wii U Menu, applets and system applications in the game list.\nWhen off, only games and the \"Launch Cafe OS\" entry are shown."));
+			third_row->Add(m_game_list_show_system_titles, 0, botflag, 5);
+			CountRowElement();
+
 			m_auto_update = new wxCheckBox(box, wxID_ANY, _("Automatically check for updates"));
 			m_auto_update->SetToolTip(_("Automatically checks for new cemu versions on startup"));
 			third_row->Add(m_auto_update, 0, botflag, 5);
@@ -1171,6 +1181,10 @@ void GeneralSettings2::StoreConfig()
 #endif
 	config.play_boot_sound = m_play_boot_sound->IsChecked();
 	config.home_menu_suspend = m_home_menu_suspend->IsChecked();
+	config.fast_boot_wiiu_menu = m_fast_boot_wiiu_menu->IsChecked();
+	if (config.game_list_show_system_titles.GetValue() != m_game_list_show_system_titles->IsChecked())
+		m_reload_gamelist = true;
+	config.game_list_show_system_titles = m_game_list_show_system_titles->IsChecked();
 	for (auto& [moduleName, choice] : m_system_library_modes)
 	{
 		if (choice->GetSelection() != wxNOT_FOUND)
@@ -1963,6 +1977,8 @@ void GeneralSettings2::ApplyConfig()
 	m_disable_screensaver->SetValue(config.disable_screensaver);
 	m_play_boot_sound->SetValue(config.play_boot_sound);
 	m_home_menu_suspend->SetValue(config.home_menu_suspend);
+	m_fast_boot_wiiu_menu->SetValue(config.fast_boot_wiiu_menu);
+	m_game_list_show_system_titles->SetValue(config.game_list_show_system_titles);
 	for (auto& [moduleName, choice] : m_system_library_modes)
 		choice->SetSelection((int)config.GetSystemLibraryMode(moduleName));
 #if BOOST_OS_WINDOWS

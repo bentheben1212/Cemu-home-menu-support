@@ -37,6 +37,7 @@ public:
 		GAME_LIST,
 		TITLE_MANAGER,
 		COMMAND_LINE, // -g parameter
+		CAFE_OS, // "Launch Cafe OS"
 	};
 
 	wxLaunchGameEvent(fs::path path, INITIATED_BY initiatedBy)
@@ -67,6 +68,7 @@ public:
 	void RestoreSettingsAfterGameExited();
 
 	bool FileLoad(const fs::path launchPath, wxLaunchGameEvent::INITIATED_BY initiatedBy);
+	void LaunchCafeOS();
 
 	[[nodiscard]] bool IsGameLaunched() const { return m_game_launched; }
 
@@ -145,6 +147,7 @@ public:
 
 	static void RequestGameListRefresh();
 	static void RequestLaunchGame(fs::path filePath, wxLaunchGameEvent::INITIATED_BY initiatedBy);
+	static void RequestLaunchCafeOS();
 
 private:
 	bool FullscreenEnabled() const;

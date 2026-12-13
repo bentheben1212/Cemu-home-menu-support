@@ -31,6 +31,8 @@ XMLConfigParser CemuConfig::Load(XMLConfigParser& parser)
 	disable_screensaver = parser.get("disable_screensaver", disable_screensaver);
 	play_boot_sound = parser.get("play_boot_sound", play_boot_sound);
 	home_menu_suspend = parser.get("home_menu_suspend", home_menu_suspend);
+	fast_boot_wiiu_menu = parser.get("fast_boot_wiiu_menu", fast_boot_wiiu_menu);
+	game_list_show_system_titles = parser.get("game_list_show_system_titles", game_list_show_system_titles);
 	console_language = parser.get("console_language", console_language.GetInitValue());
 
 	game_paths.clear();
@@ -319,6 +321,8 @@ XMLConfigParser CemuConfig::Save(XMLConfigParser& parser)
 	config.set<bool>("disable_screensaver", disable_screensaver);
 	config.set<bool>("play_boot_sound", play_boot_sound);
 	config.set<bool>("home_menu_suspend", home_menu_suspend);
+	config.set<bool>("fast_boot_wiiu_menu", fast_boot_wiiu_menu);
+	config.set<bool>("game_list_show_system_titles", game_list_show_system_titles);
 
 	// config.set("cpu_mode", cpu_mode.GetValue());
 	//config.set("console_region", console_region.GetValue());

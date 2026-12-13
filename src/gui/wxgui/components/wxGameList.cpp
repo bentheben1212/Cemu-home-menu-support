@@ -28,6 +28,7 @@
 #include "config/LaunchSettings.h"
 #include "Cafe/TitleList/GameInfo.h"
 #include "Cafe/TitleList/TitleList.h"
+#include "Cafe/CafeBoot.h"
 
 #include "wxgui/CemuApp.h"
 #include "wxgui/helpers/wxHelpers.h"
@@ -59,6 +60,8 @@ wxDEFINE_EVENT(wxEVT_OPEN_GRAPHIC_PACK, wxTitleIdEvent);
 wxDEFINE_EVENT(wxEVT_GAME_ENTRY_ADDED_OR_REMOVED, wxTitleIdEvent);
 
 constexpr uint64 kDefaultEntryData = 0x1337;
+// the pinned "Launch Cafe OS" entry (not a real title id). Always the first entry, shown when the Wii U Menu is installed
+constexpr uint64 kLaunchCafeOSEntryData = 0xFFFFFFFE00CAFE05ull;
 
 void _stripPathFilename(fs::path& path)
 {
@@ -376,6 +379,8 @@ long wxGameList::FindListItemByTitleId(uint64 title_id) const
 // get title name with cache
 std::string wxGameList::GetNameByTitleId(uint64 titleId)
 {
+	if (titleId == kLaunchCafeOSEntryData)
+		return _("Launch Cafe OS").utf8_string();
 	auto it = m_name_cache.find(titleId);
 	if (it != m_name_cache.end())
 		return it->second;
@@ -534,6 +539,9 @@ std::weak_ordering wxGameList::SortComparator(uint64 titleId1, uint64 titleId2, 
 int wxGameList::SortFunction(wxIntPtr item1, wxIntPtr item2, wxIntPtr sortData)
 {
 	const auto sort_data = (SortData*)sortData;
+	// the "Launch Cafe OS" entry stays first in every sort order
+	if ((uint64)item1 == kLaunchCafeOSEntryData || (uint64)item2 == kLaunchCafeOSEntryData)
+		return (uint64)item1 == (uint64)item2 ? 0 : ((uint64)item1 == kLaunchCafeOSEntryData ? -1 : 1);
 	return sort_data->dir * order_to_int(sort_data->thisptr->SortComparator((uint64)item1, (uint64)item2, sort_data));
 }
 
@@ -1089,6 +1097,11 @@ int wxGameList::FindInsertPosition(TitleId titleId, bool& entryAlreadyExists)
 	while (low < high)
 	{
 		sint32 mid = low + (high - low) / 2;
+		if ((uint64)GetItemData(mid) == kLaunchCafeOSEntryData)
+		{
+			low = mid + 1; // pinned first entry
+			continue;
+		}
 		auto cmp = data.dir * order_to_int(SortComparator(titleId, (uint64)GetItemData(mid), &data));
 		if (cmp <= 0)
 		{
@@ -1114,8 +1127,12 @@ void wxGameList::OnTimerBulkAddEntriesToGameList(wxTimerEvent& event)
 
 	wxWindowUpdateLocker lock(this);
 	bool hasAnyNewEntry = false;
+	bool hasSystemTitle = false;
+	const bool showSystemTitles = GetConfig().game_list_show_system_titles.GetValue();
 	for (auto& titleId : titleIdsToUpdate)
 	{
+		if ((titleId >> 32) == 0x00050010)
+			hasSystemTitle = true; // the Wii U Menu (or its icon) may have arrived, update "Launch Cafe OS"
 		GameInfo2 gameInfo = CafeTitleList::GetGameInfo(titleId);
 		if (!gameInfo.IsValid() || gameInfo.IsSystemDataTitle())
 		{
@@ -1124,6 +1141,9 @@ void wxGameList::OnTimerBulkAddEntriesToGameList(wxTimerEvent& event)
 			continue;
 		}
 		TitleId baseTitleId = gameInfo.GetBaseTitleId();
+		// system titles (Wii U Menu, applets, system apps) are hidden unless enabled in the settings
+		if (!showSystemTitles && TitleIdParser(baseTitleId).IsSystemTitle())
+			continue;
 		bool isNewEntry = false;
 
 		int icon = 0;
@@ -1204,6 +1224,8 @@ void wxGameList::OnTimerBulkAddEntriesToGameList(wxTimerEvent& event)
 			SetItemImage(index, icon_small);
 		}
 	}
+	if (hasSystemTitle && UpdateLaunchCafeOSEntry())
+		hasAnyNewEntry = true;
 	if (hasAnyNewEntry)
 	{
 		UpdateItemColors();
@@ -1220,6 +1242,41 @@ void wxGameList::OnTimerBulkAddEntriesToGameList(wxTimerEvent& event)
 			m_pendingSelection.reset();
 		}
 	}
+}
+
+// adds, updates or removes the pinned "Launch Cafe OS" entry (shown when the Wii U Menu is installed, with its icon).
+// Returns true if the entry was added
+bool wxGameList::UpdateLaunchCafeOSEntry()
+{
+	std::optional<TitleId> menuTitleId = CafeBoot::FindDefaultTitle();
+	long index = FindListItemByTitleId(kLaunchCafeOSEntryData);
+	if (!menuTitleId)
+	{
+		if (index != wxNOT_FOUND)
+			DeleteItem(index);
+		return false;
+	}
+	int icon = 0;
+	int iconSmall = 0;
+	QueryIconForTitle(*menuTitleId, icon, iconSmall);
+	bool isNew = false;
+	const wxString name = wxString::FromUTF8(GetNameByTitleId(kLaunchCafeOSEntryData));
+	if (index == wxNOT_FOUND)
+	{
+		const int initialImage = m_style == Style::kList ? -1 : (m_style == Style::kIcons ? icon : iconSmall);
+		index = InsertItem(0, name, initialImage);
+		SetItemPtrData(index, kLaunchCafeOSEntryData);
+		isNew = true;
+	}
+	if (m_style == Style::kList)
+	{
+		SetItemColumnImage(index, ColumnIcon, iconSmall);
+		SetItem(index, ColumnName, name);
+		SetItem(index, ColumnTitleID, fmt::format("{:016x}", *menuTitleId));
+	}
+	else
+		SetItemImage(index, m_style == Style::kIcons ? icon : iconSmall);
+	return isNew;
 }
 
 void wxGameList::OnGameEntryUpdatedByTitleId(wxTitleIdEvent& event)
@@ -1243,6 +1300,11 @@ void wxGameList::OnItemActivated(wxListEvent& event)
 	{
 		const wxCommandEvent open_settings_event(wxEVT_OPEN_SETTINGS);
 		wxPostEvent(this, open_settings_event);
+		return;
+	}
+	if (item_data == kLaunchCafeOSEntryData)
+	{
+		MainWindow::RequestLaunchCafeOS();
 		return;
 	}
 

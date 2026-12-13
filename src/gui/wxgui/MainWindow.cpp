@@ -35,6 +35,7 @@
 #include "input/InputManager.h"
 #include "Cafe/TitleList/TitleList.h"
 #include "Cafe/CafeProcess.h"
+#include "Cafe/CafeBoot.h"
 #include "Cemu/DiscordPresence/DiscordPresence.h"
 #include "util/ScreenSaver/ScreenSaver.h"
 #include "util/helpers/SystemException.h"
@@ -82,6 +83,7 @@ enum
 	MAINFRAME_MENU_ID_FILE_END_EMULATION,
 	MAINFRAME_MENU_ID_FILE_RECENT_0,
 	MAINFRAME_MENU_ID_FILE_RECENT_LAST = MAINFRAME_MENU_ID_FILE_RECENT_0 + 15,
+	MAINFRAME_MENU_ID_FILE_LAUNCH_CAFE_OS,
 	// options
 	MAINFRAME_MENU_ID_OPTIONS_FULLSCREEN = 20200,
 	MAINFRAME_MENU_ID_OPTIONS_SECOND_WINDOW_PADVIEW,
@@ -178,6 +180,7 @@ EVT_DPI_CHANGED(MainWindow::OnDPIChangedEvent)
 EVT_MOVE(MainWindow::OnMove)
 // file menu
 EVT_MENU(MAINFRAME_MENU_ID_FILE_LOAD, MainWindow::OnFileMenu)
+EVT_MENU(MAINFRAME_MENU_ID_FILE_LAUNCH_CAFE_OS, MainWindow::OnFileMenu)
 EVT_MENU(MAINFRAME_MENU_ID_FILE_INSTALL_UPDATE, MainWindow::OnInstallUpdate)
 EVT_MENU(MAINFRAME_MENU_ID_FILE_OPEN_CEMU_FOLDER, MainWindow::OnOpenFolder)
 EVT_MENU(MAINFRAME_MENU_ID_FILE_OPEN_MLC_FOLDER, MainWindow::OnOpenFolder)
@@ -581,7 +584,9 @@ bool MainWindow::FileLoad(const fs::path launchPath, wxLaunchGameEvent::INITIATE
 		}
 	}
 
-	if(launchTitle.IsValid())
+	if (initiatedBy == wxLaunchGameEvent::INITIATED_BY::CAFE_OS)
+		; // started by "Launch Cafe OS", not a file the user opened
+	else if(launchTitle.IsValid())
 		GetWxGUIConfig().AddRecentlyLaunchedFile(_pathToUtf8(launchTitle.GetPath()));
 	else
 		GetWxGUIConfig().AddRecentlyLaunchedFile(_pathToUtf8(launchPath));
@@ -684,6 +689,38 @@ void MainWindow::OnFileMenu(wxCommandEvent& event)
 	{
 		EndEmulation();
 	}
+	else if (menuId == MAINFRAME_MENU_ID_FILE_LAUNCH_CAFE_OS)
+	{
+		LaunchCafeOS();
+	}
+}
+
+// boots the system like a console powering on (CafeBoot.cpp): runs the startup steps, then launches the title they pick
+void MainWindow::LaunchCafeOS()
+{
+	if (m_game_launched)
+		return;
+	CafeBoot::BootResult boot = CafeBoot::PrepareBoot();
+	if (!boot.success)
+	{
+		wxMessageBox(wxString::FromUTF8(boot.error), _("Launch Cafe OS"), wxOK | wxCENTRE | wxICON_ERROR);
+		return;
+	}
+	TitleInfo titleInfo;
+	if (!CafeTitleList::GetFirstByTitleId(boot.titleId, titleInfo) || !titleInfo.IsValid())
+	{
+		wxMessageBox(formatWxString(_("Unable to find title {:016x}."), boot.titleId), _("Launch Cafe OS"), wxOK | wxCENTRE | wxICON_ERROR);
+		return;
+	}
+	FileLoad(titleInfo.GetPath(), wxLaunchGameEvent::INITIATED_BY::CAFE_OS);
+}
+
+void MainWindow::RequestLaunchCafeOS()
+{
+	if (!g_mainFrame)
+		return;
+	wxCommandEvent evt(wxEVT_MENU, MAINFRAME_MENU_ID_FILE_LAUNCH_CAFE_OS);
+	wxPostEvent(g_mainFrame, evt);
 }
 
 void MainWindow::OnOpenFolder(wxCommandEvent& event)
@@ -863,7 +900,7 @@ void MainWindow::OpenSettings()
 	if (frame.GetLaunchAfterClose())
 		MainWindow::RequestLaunchGame(*frame.GetLaunchAfterClose(), wxLaunchGameEvent::INITIATED_BY::MENU);
 
-	if (paths_modified)
+	if (paths_modified && m_game_list)
 		m_game_list->ReloadGameEntries();
 	else
 		SaveSettings();
@@ -2181,6 +2218,7 @@ void MainWindow::RecreateMenu()
 	if (!m_game_launched)
 	{
 		m_loadMenuItem = m_fileMenu->Append(MAINFRAME_MENU_ID_FILE_LOAD, _("&Load..."));
+		m_fileMenu->Append(MAINFRAME_MENU_ID_FILE_LAUNCH_CAFE_OS, _("Launch &Cafe OS"));
 		m_installUpdateMenuItem = m_fileMenu->Append(MAINFRAME_MENU_ID_FILE_INSTALL_UPDATE, _("&Install game title, update or DLC..."));
 
 		wxMenu* recentMenu = new wxMenu();

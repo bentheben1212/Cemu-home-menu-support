@@ -5,6 +5,8 @@ add_library(CemuCafe
   CafeProcess.cpp
   CafeProcess.h
   CafeProcessState.h
+  CafeBoot.cpp
+  CafeBoot.h
   CafeSystem.cpp
   CafeSystem.h
   Filesystem/fsc.cpp

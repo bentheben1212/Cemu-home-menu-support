@@ -157,6 +157,7 @@ private:
 	int GetColumnDefaultWidth(int column);
 
 	void OnTimerBulkAddEntriesToGameList(wxTimerEvent& event);
+	bool UpdateLaunchCafeOSEntry();
 
 	static inline std::once_flag s_launch_file_once;
 };
