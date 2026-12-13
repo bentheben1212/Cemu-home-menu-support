@@ -83,6 +83,7 @@ actAccountData_t _actAccountData[IOSU_ACT_ACCOUNT_MAX_COUNT] = {};
 bool _actAccountDataInitialized = false;
 static uint8 s_actNumAccounts = 0;
 static std::atomic<uint8> s_actCurrentSlot = 1; // set by LoadConsoleAccount. Slot 1 is the account selected in Cemu
+static std::atomic<bool> s_actAccountUnloaded = false; // set by UnloadConsoleAccount until the next LoadConsoleAccount
 static std::atomic<uint8> s_actDefaultSlot = 1;
 
 // Mii images are kept next to account.dat. The console's file names and format for them are not known, so these
@@ -193,6 +194,7 @@ void iosuAct_loadAccounts()
 	}
 	s_actNumAccounts = (uint8)counter;
 	s_actCurrentSlot = 1;
+	s_actAccountUnloaded = false;
 	s_actDefaultSlot = 1;
 
 	cemuLog_log(LogType::Force, "IOSU_ACT: using account {} in first slot", boost::nowide::narrow(first_acc.GetMiiName()));
@@ -700,6 +702,7 @@ namespace iosu
 					return ACTResult_AccountDoesNotExist;
 				persistentId = account->persistentId;
 			}
+			s_actAccountUnloaded = false;
 			if (slot != ACT_SLOT_CURRENT)
 				s_actDefaultSlot = slot;
 			if (LaunchSettings::GetPersistentId().has_value() || GetConfig().account.m_persistent_id == persistentId)
@@ -732,10 +735,17 @@ namespace iosu
 			return ACTResult_Ok;
 		}
 
+		bool IsAccountUnloaded()
+		{
+			return s_actAccountUnloaded;
+		}
+
 		uint32 UnloadConsoleAccount()
 		{
-			// the current account stays selected: titles query the current slot without loading an account themselves
+			// the account's data stays available, since titles query the current slot without loading an account themselves.
+			// Only GetSlotNo reports that no account is loaded, which the Wii U Menu checks when switching users
 			cemuLog_log(LogType::Force, "IOSU_ACT: UnloadConsoleAccount (slot {})", s_actCurrentSlot.load());
+			s_actAccountUnloaded = true;
 			return ACTResult_Ok;
 		}
 

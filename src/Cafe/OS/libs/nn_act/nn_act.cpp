@@ -604,7 +604,13 @@ void nnActExport_GetDefaultAccount(PPCInterpreter_t* hCPU)
 
 void nnActExport_GetSlotNo(PPCInterpreter_t* hCPU)
 {
-	// slot of the current (loaded) account, 1 is the first slot (0 is invalid)
+	// slot of the current (loaded) account, 1 is the first slot (0 is invalid: no account loaded)
+	if (iosu::act::IsAccountUnloaded())
+	{
+		cemuLog_log(LogType::Force, "nn_act.GetSlotNo() -> 0 (account unloaded)");
+		osLib_returnFromFunction(hCPU, 0);
+		return;
+	}
 	osLib_returnFromFunction(hCPU, iosu::act::getCurrentAccountSlot());
 }
 

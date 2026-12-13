@@ -296,8 +296,7 @@ namespace coreinit
 			// asserts usually test the result of a call made just before them. Also dump the start of the functions
 			// called (bl) shortly before each return address, so the checked condition can be followed
 			std::vector<uint32> calledFuncs;
-			auto collectCalls = [&](uint32 addr) {
-				uint32 start = (addr - 0x40) & ~3;
+			auto collectCalls = [&](uint32 start, uint32 addr, size_t maxCount) {
 				if (!memory_isAddressRangeAccessible(start, addr - start))
 					return;
 				for (uint32 a = start; a < addr - 4; a += 4)
@@ -307,7 +306,7 @@ namespace coreinit
 						continue;
 					sint32 offset = (sint32)((w & 0x03FFFFFC) << 6) >> 6;
 					uint32 target = a + offset;
-					if (std::find(calledFuncs.begin(), calledFuncs.end(), target) == calledFuncs.end() && calledFuncs.size() < 12)
+					if (std::find(calledFuncs.begin(), calledFuncs.end(), target) == calledFuncs.end() && calledFuncs.size() < maxCount)
 						calledFuncs.push_back(target);
 				}
 			};
@@ -323,8 +322,11 @@ namespace coreinit
 				uint32 returnAddr = memory_readU32(sp + 4);
 				dumpCode(returnAddr);
 				if (frame < 3)
-					collectCalls(returnAddr);
+					collectCalls((returnAddr - 0x40) & ~3, returnAddr, 12);
 			}
+			// one level deeper: functions called early in those functions
+			for (size_t i = 0, n = calledFuncs.size(); i < n; i++)
+				collectCalls(calledFuncs[i], calledFuncs[i] + 0x80, 32);
 			for (uint32 func : calledFuncs)
 			{
 				uint32 size = 0x300;

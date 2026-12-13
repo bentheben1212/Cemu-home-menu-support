@@ -61,6 +61,7 @@ namespace iosu
 		uint32 SetDefaultAccountSlot(uint8 slot);
 		uint32 LoadConsoleAccount(uint8 slot, uint32 loadOption, bool hasPassword, bool isTimeoutRequired);
 		uint32 UnloadConsoleAccount();
+		bool IsAccountUnloaded();
 		bool IsPasswordCacheEnabled(uint8 slot);
 		bool IsServerAccountActive(uint8 slot);
 		bool IsServerAccountDeleted(uint8 slot);
