@@ -6,6 +6,7 @@
 #include "Cafe/CafeBoot.h"
 #include "Cafe/TitleList/TitleList.h"
 #include "Cafe/HW/Espresso/PPCState.h"
+#include "util/helpers/helpers.h"
 
 #include <thread>
 
@@ -224,7 +225,7 @@ namespace coreinit
 	{
 		uint32 generation = __OSGetProcessGeneration();
 		std::thread([generation]() {
-			SetThreadName("RootWatchdog");
+			::SetThreadName("RootWatchdog");
 			for (uint32 i = 0; i < ROOT_WATCHDOG_SECONDS * 10; i++)
 			{
 				std::this_thread::sleep_for(std::chrono::milliseconds(100));
