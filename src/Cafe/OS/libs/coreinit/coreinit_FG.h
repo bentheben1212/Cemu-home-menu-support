@@ -7,6 +7,7 @@ namespace coreinit
 	uint8* __OSGetCopyDataPtr();
 	bool __OSAppendCopyData(uint8* data, sint32 length);
 	bool __OSResizeCopyData(sint32 length);
+	void __OSCarryCopyDataToNextTitle(bool carry);
 
 	bool OSGetForegroundBucket(MEMPTR<void>* offset, uint32be* size);
 	bool OSGetForegroundBucketFreeArea(MEMPTR<void>* offset, uint32be* size);

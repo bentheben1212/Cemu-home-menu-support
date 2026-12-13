@@ -1090,6 +1090,16 @@ namespace sysapp
 			return _SYSSwitchToMainApp();
 		coreinit::__OSClearCopyData();
 		_SYSAppendCallerInfo();
+		// give the caller back its anchor and the result, it reads them from the copy data when it starts
+		if (s_callerAnchor.callerTitleId == callerTitleId)
+		{
+			if (!s_callerAnchor.anchor.empty())
+				SYSSerializeSysArgs("sys:anchor", (char*)s_callerAnchor.anchor.data(), (sint32)s_callerAnchor.anchor.size());
+			uint32be resultBE = s_hasStandardResult ? s_standardResult : 0;
+			SYSSerializeSysArgs("sys:result", (char*)&resultBE, 4);
+			SYSPackArgs();
+			cemuLog_log(LogType::Force, "SYSReturnToCaller: passing the anchor (0x{:x} bytes) and result 0x{:08x} back to {:016x}", s_callerAnchor.anchor.size(), (uint32)resultBE, callerTitleId);
+		}
 		coreinit::__OSQueueTitleSwitch(callerTitleId);
 		coreinit::__OSRequestProcessExit(); // like _SYSSwitchToMainApp: the title exits through ProcUI, then the switch happens
 		return 0;

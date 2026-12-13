@@ -1,5 +1,6 @@
 #include "Cafe/OS/common/OSCommon.h"
 #include "Cafe/CafeProcessState.h"
+#include "Cafe/OS/libs/coreinit/coreinit_FG.h"
 #include <memory>
 
 #define FG_BUCKET_AREA_FREE					0	// free area available game
@@ -84,6 +85,26 @@ namespace coreinit
 		osLib_returnFromFunction(hCPU, r ? 1 : 0);
 	}
 
+	// copy data (the arguments a title serializes for the next one: sys:anchor, sys:result, ...) is kept on the host
+	// across a title switch and written to the copy area of the next title when it starts
+	static std::vector<uint8> s_carriedCopyData;
+	static bool s_hasCarriedCopyData = false;
+
+	void __OSCarryCopyDataToNextTitle(bool carry)
+	{
+		s_carriedCopyData.clear();
+		s_hasCarriedCopyData = false;
+		if (!carry)
+			return;
+		uint32 size = __OSGetCopyDataSize();
+		uint8* ptr = __OSGetCopyDataPtr();
+		if (ptr == nullptr || size == 0 || size > FG_BUCKET_AREA_COPY_SIZE - 4)
+			return;
+		s_carriedCopyData.assign(ptr, ptr + size);
+		s_hasCarriedCopyData = true;
+		cemuLog_log(LogType::Force, "Copy data: carrying 0x{:x} bytes to the next title", size);
+	}
+
 	void InitForegroundBucket()
 	{
 		uint32be fgSize;
@@ -101,6 +122,18 @@ namespace coreinit
 			// init save area
 			*(uint32be*)(saveAreaPtr + 0x00) = 'Save';
 			*(uint32be*)(saveAreaPtr + 0x08) |= 0x300;
+		}
+		if (s_hasCarriedCopyData)
+		{
+			uint8* copyArea = GetFGMemByArea(FG_BUCKET_AREA_COPY).GetPtr();
+			if (copyArea)
+			{
+				*(uint32be*)(copyArea + 0x00) = (uint32)s_carriedCopyData.size();
+				memcpy(copyArea + 4, s_carriedCopyData.data(), s_carriedCopyData.size());
+				cemuLog_log(LogType::Force, "Copy data: 0x{:x} bytes passed to this title", s_carriedCopyData.size());
+			}
+			s_carriedCopyData.clear();
+			s_hasCarriedCopyData = false;
 		}
 	}
 

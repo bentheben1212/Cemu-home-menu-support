@@ -17,6 +17,8 @@
 #include <pugixml.hpp>
 
 sint32 _SYSGetUPIDFromTitleId(uint64 titleId); // sysapp.cpp
+void PPCInterpreter_startHLETraceLogged(std::string_view reason, uint32 durationMs, sint32 maxLines);
+#include "Cafe/OS/libs/coreinit/coreinit_FG.h"
 
 namespace coreinit
 {
@@ -784,9 +786,13 @@ namespace coreinit
 	static std::atomic<bool> s_forcedSwitchInProgress = false;
 
 	// caller/main-app bookkeeping shared by all title switch paths
-	static void _BeginTitleSwitch(uint64 titleId)
+	static void _BeginTitleSwitch(uint64 titleId, bool carryCopyData = true)
 	{
 		uint64 currentTitleId = CafeSystem::GetForegroundTitleId();
+		coreinit::__OSCarryCopyDataToNextTitle(carryCopyData);
+		// the Wii U Menu restarting after another title: log what it reads at startup (which user it loads)
+		if ((titleId >> 32) == 0x00050010 && ((uint32)titleId & 0xFFFF00FF) == 0x10040000 && currentTitleId != titleId)
+			::PPCInterpreter_startHLETraceLogged("Wii U Menu restart", 6000, 2500);
 		if (!_IsAppletTitle(currentTitleId))
 			s_mainAppTitleId = currentTitleId; // leaving a main app: it becomes the caller of whatever we launch
 		s_callerTitleId = currentTitleId;
@@ -1075,7 +1081,7 @@ namespace coreinit
 						return;
 					}
 					cemuLog_log(LogType::Force, "HOME button: suspending {:016x} and opening the HOME Menu", CafeSystem::GetForegroundTitleId());
-					_BeginTitleSwitch(homeMenuTitleId);
+					_BeginTitleSwitch(homeMenuTitleId, false);
 					std::thread([homeMenuTitleId]() {
 						CafeProcess::SuspendForegroundTitleAndLaunch(homeMenuTitleId);
 					}).detach();
