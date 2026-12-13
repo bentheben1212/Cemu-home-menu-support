@@ -9,6 +9,8 @@
 #include "openssl/evp.h" /* EVP_Digest */
 #include "openssl/sha.h" /* SHA256_DIGEST_LENGTH */
 #include "Cafe/Account/Account.h"
+#include "Cafe/Account/AccountDelete.h"
+#include "Cafe/CafeProcess.h"
 #include "config/ActiveSettings.h"
 #include "config/CemuConfig.h"
 #include "config/LaunchSettings.h"
@@ -1094,6 +1096,111 @@ namespace iosu
 				return ACTResult_AccountDoesNotExist;
 			account->gender = gender;
 			return ACTResult_Ok;
+		}
+
+		/* deleting a user (User Settings' "Delete User"). The files are moved to a backup folder (AccountDelete). In the
+		   running session the slots after the deleted one move down by one, the way Cemu numbers them at every start
+		   (slot 1 is always the account selected in Cemu) */
+
+		static void _RemoveSlotLocked(uint8 index)
+		{
+			for (uint8 i = index; i + 1 < s_actNumAccounts; i++)
+				_actAccountData[i] = std::move(_actAccountData[i + 1]);
+			s_actNumAccounts = s_actNumAccounts - 1;
+			_actAccountData[s_actNumAccounts] = {};
+			const uint8 slot = index + 1;
+			auto adjust = [slot](std::atomic<uint8>& s) {
+				if (s == slot)
+					s = 1;
+				else if (s > slot)
+					s = s - 1;
+			};
+			adjust(s_actCurrentSlot);
+			adjust(s_actDefaultSlot);
+		}
+
+		uint32 DeleteConsoleAccount(uint8 slot)
+		{
+			if (slot == ACT_SLOT_CURRENT)
+				slot = s_actCurrentSlot;
+			uint32 persistentId;
+			std::array<uint8, 16> uuid;
+			bool isCommitted;
+			{
+				LockedAccount account(slot);
+				if (!account)
+				{
+					cemuLog_log(LogType::Force, "IOSU_ACT: DeleteConsoleAccount(slot {}): no such account", slot);
+					return ACTResult_AccountDoesNotExist;
+				}
+				persistentId = account->persistentId;
+				std::copy(std::begin(account->uuid), std::end(account->uuid), uuid.begin());
+				isCommitted = account->isCommitted;
+			}
+			if (!isCommitted)
+			{
+				// a new account from "add a user" that was never saved: nothing on disk
+				std::unique_lock _l(iosuAct.actMutex);
+				_RemoveSlotLocked(slot - 1);
+				cemuLog_log(LogType::Force, "IOSU_ACT: DeleteConsoleAccount(slot {}): removed the unsaved account {:08x}", slot, persistentId);
+				return ACTResult_Ok;
+			}
+			uint32 committedCount = 0;
+			{
+				std::unique_lock _l(iosuAct.actMutex);
+				for (uint8 i = 0; i < s_actNumAccounts; i++)
+					if (_actAccountData[i].isValid && _actAccountData[i].isCommitted)
+						committedCount++;
+			}
+			if (committedCount <= 1)
+			{
+				// the console keeps at least one user
+				cemuLog_log(LogType::Force, "IOSU_ACT: DeleteConsoleAccount(slot {}): {:08x} is the only user, not deleted", slot, persistentId);
+				return ACTResult_OutOfRange;
+			}
+			if (CafeProcess::HasSuspendedTitle())
+			{
+				// can't happen on the console (User Settings starts from the Wii U Menu, after software is closed). The
+				// suspended title may be using this user's save data, so don't pull it away
+				cemuLog_log(LogType::Force, "IOSU_ACT: DeleteConsoleAccount(slot {}): title {:016x} is suspended, user {:08x} not deleted", slot, CafeProcess::GetSuspendedTitleId(), persistentId);
+				return ACTResult_InvalidValue;
+			}
+			const bool wasCurrent = slot == s_actCurrentSlot;
+			std::string error;
+			if (!AccountDelete::DeleteUserData(persistentId, uuid, error))
+			{
+				cemuLog_log(LogType::Force, "IOSU_ACT: DeleteConsoleAccount(slot {}): deleting {:08x} failed: {}", slot, persistentId, error);
+				return ACTResult_InvalidValue;
+			}
+			if (!error.empty())
+				cemuLog_log(LogType::Force, "IOSU_ACT: DeleteConsoleAccount(slot {}): {}", slot, error);
+			uint32 newFirstId;
+			{
+				std::unique_lock _l(iosuAct.actMutex);
+				_RemoveSlotLocked(slot - 1);
+				newFirstId = _actAccountData[0].persistentId;
+			}
+			Account::RefreshAccounts(); // Cemu's account list and persisid.dat (keeps the highest ID, so it is never reused)
+			// the account Cemu starts with was deleted: use the account now in slot 1
+			if (!LaunchSettings::GetPersistentId().has_value() && GetConfig().account.m_persistent_id == persistentId)
+			{
+				GetConfig().account.m_persistent_id = newFirstId;
+				GetConfigHandle().Save();
+				cemuLog_log(LogType::Force, "IOSU_ACT: the deleted user was Cemu's selected account, Cemu now starts with {:08x}", newFirstId);
+			}
+			if (wasCurrent)
+			{
+				// the signed-in user is gone: the Wii U Menu asks who is using it next
+				RequestUserSelectionAtStart();
+			}
+			cemuLog_log(LogType::Force, "IOSU_ACT: DeleteConsoleAccount(slot {}): user {:08x} deleted, {} users left", slot, persistentId, s_actNumAccounts);
+			return ACTResult_Ok;
+		}
+
+		void ReloadAccountsAtNextStart()
+		{
+			std::unique_lock _l(iosuAct.actMutex);
+			_actAccountDataInitialized = false;
 		}
 
 		class ActService : public iosu::nn::IPCService

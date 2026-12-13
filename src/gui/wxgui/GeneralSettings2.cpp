@@ -35,6 +35,7 @@
 #include "Cafe/HW/Latte/Renderer/Metal/MetalRenderer.h"
 #endif
 #include "Cafe/Account/Account.h"
+#include "Cafe/Account/AccountDelete.h"
 
 #include <boost/tokenizer.hpp>
 #include "util/helpers/SystemException.h"
@@ -1583,9 +1584,16 @@ void GeneralSettings2::OnAccountCreate(wxCommandEvent& event)
 
 void GeneralSettings2::OnAccountDelete(wxCommandEvent& event)
 {
+	// like the console's "Delete User": the account, its save data in every title, its SpotPass data and its slot's
+	// system config. Everything is moved to mlc01/cemu_deleted_users instead of being erased
 	if(m_active_account->GetCount() == 1)
 	{
 		wxMessageBox(_("Can't delete the only account!"), _("Error"), wxOK | wxCENTRE | wxICON_ERROR, this);
+		return;
+	}
+	if (CafeSystem::IsTitleRunning())
+	{
+		wxMessageBox(_("Accounts can't be deleted while software is running."), _("Error"), wxOK | wxCENTRE | wxICON_ERROR, this);
 		return;
 	}
 
@@ -1593,36 +1601,41 @@ void GeneralSettings2::OnAccountDelete(wxCommandEvent& event)
 	wxASSERT(selection != wxNOT_FOUND);
 	auto* obj = dynamic_cast<wxAccountData*>(m_active_account->GetClientObject(selection));
 	wxASSERT(obj);
-	auto& account = obj->GetAccount();
+	const Account account = obj->GetAccount();
+	const uint32 persistentId = account.GetPersistentId();
 
-	const std::wstring format_str = _("Are you sure you want to delete the account {} with id {:x}?").ToStdWstring();
-	const std::wstring msg = fmt::format(fmt::runtime(format_str),
-	                                     std::wstring{ account.GetMiiName() }, account.GetPersistentId());
-
-	const int answer = wxMessageBox(msg, _("Confirmation"), wxYES_NO | wxCENTRE | wxICON_QUESTION, this);
-	if (answer == wxNO)
+	const AccountDelete::DataSummary summary = AccountDelete::GetDataSummary(persistentId);
+	const std::wstring format_str = _("Delete the user {} ({:08x})?\n\nThis removes the user, their Mii link and their save data in {} titles, like deleting a user on the console. The Mii stays in Mii Maker.").ToStdWstring();
+	const std::wstring msg = fmt::format(fmt::runtime(format_str), std::wstring{ account.GetMiiName() }, persistentId, summary.titlesWithSaveData.size());
+	if (wxMessageBox(msg, _("Delete user"), wxYES_NO | wxNO_DEFAULT | wxCENTRE | wxICON_WARNING, this) != wxYES)
+		return;
+	const std::wstring backup_str = _("Are you sure? The user's data is moved to the folder cemu_deleted_users in your MLC folder ({}). Their saves can only be brought back by moving the folders back by hand.").ToStdWstring();
+	const std::wstring backupMsg = fmt::format(fmt::runtime(backup_str), ActiveSettings::GetMlcPath().wstring());
+	if (wxMessageBox(backupMsg, _("Delete user"), wxYES_NO | wxNO_DEFAULT | wxCENTRE | wxICON_WARNING, this) != wxYES)
 		return;
 
-	// todo: ask if saves should be deleted too?
-
-	const fs::path path = account.GetFileName();
-	try
+	std::string error;
+	const bool deleted = AccountDelete::DeleteUserData(persistentId, account.GetUuid(), error);
+	if (!deleted || !error.empty())
 	{
-		fs::remove_all(path.parent_path());
-		m_active_account->Delete(selection);
-		m_active_account->SetSelection(0);
-		Account::RefreshAccounts();
-		UpdateAccountInformation();
-
-		m_create_account->Enable(m_active_account->GetCount() < 0xC);
-		m_delete_account->Enable(m_active_account->GetCount() > 1);
+		const std::wstring error_str = deleted ? _("The user was deleted, but: {}").ToStdWstring() : _("The user could not be deleted: {}").ToStdWstring();
+		wxMessageBox(fmt::format(fmt::runtime(error_str), boost::nowide::widen(error)), _("Delete user"), wxOK | wxCENTRE | wxICON_ERROR, this);
 	}
-	catch(const std::exception& ex)
-	{
-		SystemException sys(ex);
-		cemuLog_log(LogType::Force, sys.what());
-	}
+	if (!deleted)
+		return;
 
+	m_active_account->Delete(selection);
+	m_active_account->SetSelection(0);
+	Account::RefreshAccounts();
+	iosu::act::ReloadAccountsAtNextStart();
+	UpdateAccountInformation();
+
+	m_create_account->Enable(m_active_account->GetCount() < 0xC);
+	m_delete_account->Enable(m_active_account->GetCount() > 1);
+
+	wxASSERT(GetParent());
+	wxCommandEvent refresh_event(wxEVT_ACCOUNTLIST_REFRESH);
+	GetParent()->ProcessWindowEvent(refresh_event);
 }
 
 void GeneralSettings2::OnAccountSettingsChanged(wxPropertyGridEvent& event)

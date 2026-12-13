@@ -1,5 +1,7 @@
 add_library(CemuCafe
   Account/Account.cpp
+  Account/AccountDelete.cpp
+  Account/AccountDelete.h
   Account/AccountError.h
   Account/Account.h
   CafeProcess.cpp

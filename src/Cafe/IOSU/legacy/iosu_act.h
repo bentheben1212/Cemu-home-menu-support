@@ -68,6 +68,8 @@ namespace iosu
 		bool IsCommitted(uint8 slot);
 		uint32 SetBirthday(uint8 slot, uint16 year, uint8 month, uint8 day);
 		uint32 SetGender(uint8 slot, uint8 gender);
+		uint32 DeleteConsoleAccount(uint8 slot); // moves the user's data to mlc01/cemu_deleted_users (AccountDelete.h)
+		void ReloadAccountsAtNextStart(); // after accounts changed outside a running title (Cemu's account settings)
 		bool IsPasswordCacheEnabled(uint8 slot);
 		bool IsServerAccountActive(uint8 slot);
 		bool IsServerAccountDeleted(uint8 slot);

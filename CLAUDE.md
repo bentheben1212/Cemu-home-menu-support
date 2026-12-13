@@ -20,7 +20,8 @@ libraries) from a console dump inside Cemu, instead of Cemu's built-in replaceme
 
 - CI: `.github/workflows/dev_appimage.yml` builds an AppImage for every push to `claude/**` (ccache, ~6 min; a change
   to a widely included header such as `config/CemuConfig.h` or `Account/Account.h` recompiles most files, ~23 min).
-  Check runs with `gh api repos/<owner>/<repo>/actions/runs/<id>`.
+  Check runs with `gh api repos/<owner>/<repo>/actions/runs/<id>`. Caches are per branch: a new branch reads only its
+  own and `main`'s, so `main` is built too (its caches make a new session's first build fast).
 - Local check (no full build here): `clang++ -std=c++20 -fsyntax-only -w -include src/Common/precompiled.h -Isrc
   -Isrc/Cafe -Isrc/Common -Isrc/gui/interface -Idependencies/Vulkan-Headers/include -Idependencies/ZArchive/include
   -Idependencies/imgui -DFMT_HEADER_ONLY -DENABLE_VULKAN=1 -DENABLE_OPENGL=1 <file>`. It can't catch link errors and
@@ -43,6 +44,7 @@ current title and starts the next, like the console's launcher.
   U Menu) makes the caller the main app again.
 - `sysapp.cpp` implements the launch/return calls: `SYSLaunchMenu`, `_SYSSwitchTo*`, `_SYSLaunchMiiStudio(Direct)`,
   `SYSReturnToCaller`, `_SYSReturnToCallerWithStandardResult`, `_SYSGetLauncherArgs`, `_SYSGetMiiStudioArgs`,
+  `_SYSLaunchAccountDirect` / `_SYSGetAccountArgs` (User Settings, title `10049x00`; argument layout guessed),
   Electronic Manual, eShop, Miiverse.
 - **Copy data** (`coreinit_FG.cpp`, `__OSCarryCopyDataToNextTitle`) is carried host-side across a switch and written
   back into the next title's foreground bucket. Standard args (`sys:anchor`, `sys:result`) go through it; the Wii U
@@ -86,6 +88,12 @@ Auto uses the real library when the RPL and its resource file exist. Env vars `C
   console gets them from the server). `GetMiiImageEx` returns them.
 - Add a user: `CreateConsoleAccount` makes an in-memory, uncommitted account in the next slot; `CommitConsoleAccount`
   writes `account.dat`, the images and `persisid.dat`.
+- Delete a user (`nn_act` `DeleteConsoleAccount`, name taken from 3DS ACT, and Cemu's account settings **Delete**):
+  `Account/AccountDelete.cpp` moves the account folder, the user's `usr/save/*/*/user/<id>` and `usr/boss` folders,
+  their `saveinfo.xml` entries and their slot's `s_acctNN.xml`/`p_acctN.xml` (matched by UUID) into
+  `mlc01/cemu_deleted_users/<id>-<time>/` (a backup, by the user's choice). The Mii stays in Mii Maker. Refused for the
+  last user and while a title is suspended. Later slots move down by one; the selected/default account falls back to
+  slot 1, and deleting the signed-in user opens the menu's user selection.
 - Cemu's account settings **Create** offers "Use the Wii U Menu": starts the menu, which opens its user selection
   after its own startup `LoadConsoleAccount` (`RequestUserSelectionAtStart`).
 

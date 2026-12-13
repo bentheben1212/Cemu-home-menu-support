@@ -797,6 +797,14 @@ namespace nn::act
 		return r;
 	}
 
+	// User Settings' "Delete User". The name is the one 3DS ACT uses; if the Wii U's differs, log.txt shows it as unsupported
+	uint32 DeleteConsoleAccount(uint8 slot)
+	{
+		uint32 r = iosu::act::DeleteConsoleAccount(slot);
+		cemuLog_log(LogType::Force, "nn_act.DeleteConsoleAccount({}) -> 0x{:08x}", slot, r);
+		return r;
+	}
+
 	uint32 SetDefaultAccount(uint8 slot)
 	{
 		uint32 r = iosu::act::SetDefaultAccountSlot(slot);
@@ -919,6 +927,7 @@ namespace nn::act
 			osLib_addFunction("nn_act", "GetDefaultAccount__Q2_2nn3actFv", nnActExport_GetDefaultAccount);
 			cafeExportRegisterFunc(SetDefaultAccount, "nn_act", "SetDefaultAccount__Q2_2nn3actFUc", LogType::Placeholder);
 			cafeExportRegisterFunc(CommitConsoleAccount, "nn_act", "CommitConsoleAccount__Q2_2nn3actFUc", LogType::Placeholder);
+			cafeExportRegisterFunc(DeleteConsoleAccount, "nn_act", "DeleteConsoleAccount__Q2_2nn3actFUc", LogType::Placeholder);
 			cafeExportRegisterFunc(LoadConsoleAccount, "nn_act", "LoadConsoleAccount__Q2_2nn3actFUc13ACTLoadOptionPCcb", LogType::Placeholder);
 			cafeExportRegisterFunc(UnloadConsoleAccount, "nn_act", "UnloadConsoleAccount__Q2_2nn3actFv", LogType::Placeholder);
 			cafeExportRegisterFunc(IsPasswordCacheEnabledEx, "nn_act", "IsPasswordCacheEnabledEx__Q2_2nn3actFUc", LogType::Placeholder);
