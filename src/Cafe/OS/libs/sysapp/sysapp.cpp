@@ -360,6 +360,26 @@ static struct
 	MEMPTR<uint8> resultBuffer;
 }s_callerAnchor;
 
+// keeps the caller's anchor (the standard args of a launch call), the caller gets it back when the launched title returns
+static void _KeepCallerAnchor(const char* funcName, sysStandardArguments_t* stdArgs)
+{
+	s_callerAnchor = {};
+	s_callerAnchor.callerTitleId = CafeSystem::GetForegroundTitleId();
+	MPTR stdArgsAddr = MEMPTR<void>(stdArgs).GetMPTR();
+	if (!stdArgs || !memory_isAddressRangeAccessible(stdArgsAddr, sizeof(sysStandardArguments_t)))
+		return;
+	MPTR anchorAddr = stdArgs->argStr.GetMPTR();
+	uint32 anchorSize = stdArgs->size;
+	if (anchorAddr != 0 && anchorSize != 0 && anchorSize <= 0x10000 && memory_isAddressRangeAccessible(anchorAddr, anchorSize))
+	{
+		s_callerAnchor.anchor.assign((uint8*)memory_getPointerFromVirtualOffset(anchorAddr), (uint8*)memory_getPointerFromVirtualOffset(anchorAddr) + anchorSize);
+		std::string head;
+		for (uint32 i = 0; i < std::min<uint32>(anchorSize, 0x40); i++)
+			head += fmt::format("{:02x}{}", s_callerAnchor.anchor[i], (i % 4) == 3 ? " " : "");
+		cemuLog_log(LogType::Force, "{}: caller anchor 0x{:x} bytes: {}", funcName, anchorSize, head);
+	}
+}
+
 void PPCInterpreter_startHLETraceLogged(std::string_view reason, uint32 durationMs, sint32 maxLines);
 
 // fills the anchor and result a launched title returned to the current one (see s_callerAnchor). Returns false if none
@@ -537,6 +557,7 @@ namespace sysapp
 {
 	uint32 SYSReturnToCaller(void* result);
 	uint32 _SYSSwitchToTitleForMiiStudio(uint64 titleId);
+	uint32 _SYSSwitchToTitleForAccount(uint64 titleId);
 }
 
 // launches Mii Maker. The Wii U Menu's "Edit Mii" in the user settings uses _SYSLaunchMiiStudioDirect with the
@@ -566,21 +587,7 @@ static uint32 __LaunchMiiMaker(const char* funcName, sysMiiStudioArguments_t* ar
 		}
 	}
 	// keep the caller's anchor, it gets it back when Mii Maker returns
-	s_callerAnchor = {};
-	s_callerAnchor.callerTitleId = CafeSystem::GetForegroundTitleId();
-	if (args && memory_isAddressRangeAccessible(argsAddr, sizeof(sysStandardArguments_t)))
-	{
-		MPTR anchorAddr = args->standardArguments.argStr.GetMPTR();
-		uint32 anchorSize = args->standardArguments.size;
-		if (anchorAddr != 0 && anchorSize != 0 && anchorSize <= 0x10000 && memory_isAddressRangeAccessible(anchorAddr, anchorSize))
-		{
-			s_callerAnchor.anchor.assign((uint8*)memory_getPointerFromVirtualOffset(anchorAddr), (uint8*)memory_getPointerFromVirtualOffset(anchorAddr) + anchorSize);
-			std::string head;
-			for (uint32 i = 0; i < std::min<uint32>(anchorSize, 0x40); i++)
-				head += fmt::format("{:02x}{}", s_callerAnchor.anchor[i], (i % 4) == 3 ? " " : "");
-			cemuLog_log(LogType::Force, "{}: caller anchor 0x{:x} bytes: {}", funcName, anchorSize, head);
-		}
-	}
+	_KeepCallerAnchor(funcName, args ? &args->standardArguments : nullptr);
 	// "Edit Mii" from the Wii U Menu (_SYSLaunchMiiStudioDirect) passes only the account slot. Hand Mii Maker that
 	// account's Mii as well. Not for _SYSLaunchMiiStudio: "add a user" expects a new Mii, not the one of an existing account
 	if (strcmp(funcName, "_SYSLaunchMiiStudioDirect") == 0 && !s_miiStudioRequest.hasMii && s_miiStudioRequest.slotId >= 1 && s_miiStudioRequest.slotId <= 12)
@@ -611,6 +618,58 @@ void sysappExport__SYSLaunchMiiStudioDirect(PPCInterpreter_t* hCPU)
 {
 	ppcDefineParamStructPtr(args, sysMiiStudioArguments_t, 0);
 	uint32 r = __LaunchMiiMaker("_SYSLaunchMiiStudioDirect", args, (uint32)CafeSystem::GetPlatformRegion());
+	osLib_returnFromFunction(hCPU, r);
+}
+
+// User Settings (system application index 3, title 00050010-10049x00): the Wii U Menu opens it with
+// _SYSLaunchAccountDirect for a user (e.g. to delete that user). The argument layout is guessed from _SYSGetAccountArgs
+// (slot_id, mode) and the other launch structs (standard args first); the raw words are logged
+struct sysAccountLaunchArguments_t
+{
+	/* +0x00 */ sysStandardArguments_t standardArguments;
+	/* +0x08 */ uint32be slotId;
+	/* +0x0C */ uint32be mode;
+};
+static_assert(sizeof(sysAccountLaunchArguments_t) == 0x10);
+
+static struct
+{
+	bool pending = false;
+	uint32 slotId = 0;
+	uint32 mode = 0;
+}s_accountRequest;
+
+void sysappExport__SYSLaunchAccountDirect(PPCInterpreter_t* hCPU)
+{
+	MPTR argsAddr = hCPU->gpr[3];
+	std::string dump;
+	if (argsAddr != 0 && memory_isAddressRangeAccessible(argsAddr, 0x20))
+	{
+		for (sint32 i = 0; i < 0x20; i++)
+			dump += fmt::format("{:02x}{}", memory_readU8(argsAddr + i), (i % 4) == 3 ? " " : "");
+	}
+	cemuLog_log(LogType::Force, "_SYSLaunchAccountDirect(r3=0x{:08x}, r4=0x{:08x}, r5=0x{:08x}) (LR 0x{:08x}) args: {}", hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5], hCPU->spr.LR, dump);
+	s_accountRequest = {};
+	s_accountRequest.pending = true;
+	sysAccountLaunchArguments_t* args = nullptr;
+	if (argsAddr != 0 && memory_isAddressRangeAccessible(argsAddr, sizeof(sysAccountLaunchArguments_t)))
+	{
+		args = (sysAccountLaunchArguments_t*)memory_getPointerFromVirtualOffset(argsAddr);
+		s_accountRequest.slotId = args->slotId;
+		s_accountRequest.mode = args->mode;
+	}
+	if (s_accountRequest.slotId < 1 || s_accountRequest.slotId > 12)
+	{
+		cemuLog_log(LogType::Force, "_SYSLaunchAccountDirect: slot {} is not valid, using the current account's slot", s_accountRequest.slotId);
+		s_accountRequest.slotId = iosu::act::getCurrentAccountSlot();
+	}
+	_KeepCallerAnchor("_SYSLaunchAccountDirect", args ? &args->standardArguments : nullptr);
+	cemuLog_log(LogType::Force, "_SYSLaunchAccountDirect: slot {}, mode {}", s_accountRequest.slotId, s_accountRequest.mode);
+	s_hasStandardResult = false;
+	coreinit::__OSClearCopyData();
+	uint32 r = sysapp::_SYSSwitchToTitleForAccount(_SYSGetSystemApplicationTitleId(3));
+	if (r != 0)
+		s_accountRequest.pending = false;
 	osLib_returnFromFunction(hCPU, r);
 }
 
@@ -770,9 +829,13 @@ struct SysAccountArgs18
 uint32 _SYSGetAccountArgs(SysAccountArgs18* argsOut)
 {
 	memset(argsOut, 0, sizeof(SysAccountArgs18));
-
-	// sysDeserializeStandardArguments_t ?
-
+	if (s_accountRequest.pending)
+	{
+		argsOut->slotId = s_accountRequest.slotId;
+		argsOut->mode = s_accountRequest.mode;
+	}
+	cemuLog_log(LogType::Force, "_SYSGetAccountArgs(0x{:08x}) -> slot {}, mode {}{} (LR 0x{:08x})", MEMPTR<void>(argsOut).GetMPTR(),
+		(uint32)argsOut->slotId, (uint32)argsOut->mode, s_accountRequest.pending ? "" : " (no launch request)", PPCInterpreter_getCurrentInstance()->spr.LR);
 	return 0;
 }
 
@@ -844,6 +907,7 @@ namespace sysapp
 		}
 		cemuLog_log(LogType::Force, "SYSLaunchMenu: Switching from {:016x} to Wii U Menu {:016x}", CafeSystem::GetForegroundTitleId(), menuTitleId);
 		s_miiStudioRequest.pending = false;
+		s_accountRequest.pending = false;
 		coreinit::__OSClearCopyData();
 		_SYSAppendCallerInfo();
 		coreinit::__LaunchByTitleId(menuTitleId, 0, nullptr);
@@ -898,6 +962,11 @@ namespace sysapp
 	uint32 _SYSSwitchToTitleForMiiStudio(uint64 titleId)
 	{
 		return _SYSSwitchToTitle("_SYSLaunchMiiStudio", titleId);
+	}
+
+	uint32 _SYSSwitchToTitleForAccount(uint64 titleId)
+	{
+		return _SYSSwitchToTitle("_SYSLaunchAccountDirect", titleId);
 	}
 
 	uint32 _SYSSwitchTo(sint32 pfid)
@@ -1267,6 +1336,7 @@ namespace sysapp
 		{
 			osLib_addFunction("sysapp", "_SYSLaunchMiiStudio", sysappExport__SYSLaunchMiiStudio);
 			osLib_addFunction("sysapp", "_SYSLaunchMiiStudioDirect", sysappExport__SYSLaunchMiiStudioDirect);
+			osLib_addFunction("sysapp", "_SYSLaunchAccountDirect", sysappExport__SYSLaunchAccountDirect);
 			osLib_addFunction("sysapp", "_SYSGetMiiStudioArgs", sysappExport__SYSGetMiiStudioArgs);
 			osLib_addFunction("sysapp", "_SYSGetSettingsArgs", sysappExport__SYSGetSettingsArgs);
 			osLib_addFunction("sysapp", "_SYSReturnToCallerWithStandardResult", sysappExport__SYSReturnToCallerWithStandardResult);
