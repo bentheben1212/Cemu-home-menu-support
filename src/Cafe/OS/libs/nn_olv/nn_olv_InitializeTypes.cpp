@@ -297,6 +297,18 @@ namespace nn
 		// The menu only launches Miiverse when the olv library reports itself initialized (IsInitialized).
 		// Miiverse servers are gone, so initialize in offline mode without any network request.
 		// Miiverse itself initializes separately (InitializePortalApp) after it is launched
+		// The Wii U Menu finalizes olv when switching users and initializes it again for the new user
+		sint32 Finalize()
+		{
+			if (!g_IsInitialized)
+				return OLV_RESULT_NOT_INITIALIZED;
+			g_IsInitialized = false;
+			g_IsOnlineMode = false;
+			g_IsOfflineDBMode = false;
+			cemuLog_log(LogType::Force, "nn_olv: Finalize");
+			return OLV_RESULT_SUCCESS;
+		}
+
 		sint32 InitializeSystem(nn::olv::InitializeParam* pParam)
 		{
 			if (g_IsInitialized)

@@ -116,8 +116,10 @@ namespace nn
 					}
 					memcpy(obj.compressedMemoBody, paintingData.data(), paintingData.size());
 					obj.SetFlag(DownloadedDataBase::FLAGS::HAS_BODY_MEMO);
+					// the <size> element is not the size of the compressed data in every post, use the decoded length
+					obj.compressedMemoBodySize = (uint32)paintingData.size();
 				}
-				if(pugi::xml_node subNode = tokenNode.child("size"); subNode)
+				else if(pugi::xml_node subNode = tokenNode.child("size"); subNode)
 				{
 					obj.compressedMemoBodySize = ConvertString<uint32>(subNode.child_value());
 				}

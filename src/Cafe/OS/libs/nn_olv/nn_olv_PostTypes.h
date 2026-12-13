@@ -174,9 +174,11 @@ namespace nn
 					return OLV_RESULT_MISSING_DATA;
 				// uncompress TGA
 				uLongf decompressedSize = maxSize;
-				if (uncompress((uint8*)bodyMemoOut, &decompressedSize, (uint8*)_this->compressedMemoBody, _this->compressedMemoBodySize) != Z_OK)
+				if (int zres = uncompress((uint8*)bodyMemoOut, &decompressedSize, (uint8*)_this->compressedMemoBody, _this->compressedMemoBodySize); zres != Z_OK)
 				{
-					cemuLog_log(LogType::Force, "DownloadedSystemTopicData::GetTitleIconData: uncompress failed");
+					static uint32 s_memoErrorLogCount = 0;
+					if (s_memoErrorLogCount++ < 8)
+						cemuLog_log(LogType::Force, "DownloadedDataBase::GetBodyMemo: uncompress failed (zlib {}, compressed size 0x{:x}, first bytes {:02x} {:02x})", zres, (uint32)_this->compressedMemoBodySize, (uint8)_this->compressedMemoBody[0], (uint8)_this->compressedMemoBody[1]);
 					return OLV_RESULT_INVALID_TEXT_FIELD; // status
 				}
 				if(bodyMemoSizeOut)
