@@ -346,6 +346,22 @@ static struct
 static bool s_hasStandardResult = false;
 static uint32 s_standardResult = 0;
 
+// The caller's anchor: data a title passes along when it launches another one (e.g. the Wii U Menu's progress in
+// "add a user" when it opens Mii Maker). When the launched title returns, the caller gets it back through
+// SYSGetStandardArgs and continues where it left off. Copy data is not passed between titles yet, so it is kept here
+static struct
+{
+	uint64 callerTitleId = 0;
+	std::vector<uint8> anchor;
+	bool returned = false; // the launched title returned to the caller, deliver the anchor to it
+	std::chrono::steady_clock::time_point firstDelivery{};
+	bool delivered = false;
+	MEMPTR<uint8> anchorBuffer;
+	MEMPTR<uint8> resultBuffer;
+}s_callerAnchor;
+
+void PPCInterpreter_startHLETraceLogged(std::string_view reason, uint32 durationMs, sint32 maxLines);
+
 sint32 _SYSGetMiiStudioArgs(sysMiiStudioArguments2_t* miiStudioArgs)
 {
 	if (s_miiStudioRequest.pending)
@@ -505,8 +521,25 @@ static uint32 __LaunchMiiMaker(const char* funcName, sysMiiStudioArguments_t* ar
 			s_miiStudioRequest.hasMii = true;
 		}
 	}
-	// "Edit Mii" from the Wii U Menu passes only the account slot. Hand Mii Maker that account's Mii as well
-	if (!s_miiStudioRequest.hasMii && s_miiStudioRequest.slotId >= 1 && s_miiStudioRequest.slotId <= 12)
+	// keep the caller's anchor, it gets it back when Mii Maker returns
+	s_callerAnchor = {};
+	s_callerAnchor.callerTitleId = CafeSystem::GetForegroundTitleId();
+	if (args && memory_isAddressRangeAccessible(argsAddr, sizeof(sysStandardArguments_t)))
+	{
+		MPTR anchorAddr = args->standardArguments.argStr.GetMPTR();
+		uint32 anchorSize = args->standardArguments.size;
+		if (anchorAddr != 0 && anchorSize != 0 && anchorSize <= 0x10000 && memory_isAddressRangeAccessible(anchorAddr, anchorSize))
+		{
+			s_callerAnchor.anchor.assign((uint8*)memory_getPointerFromVirtualOffset(anchorAddr), (uint8*)memory_getPointerFromVirtualOffset(anchorAddr) + anchorSize);
+			std::string head;
+			for (uint32 i = 0; i < std::min<uint32>(anchorSize, 0x40); i++)
+				head += fmt::format("{:02x}{}", s_callerAnchor.anchor[i], (i % 4) == 3 ? " " : "");
+			cemuLog_log(LogType::Force, "{}: caller anchor 0x{:x} bytes: {}", funcName, anchorSize, head);
+		}
+	}
+	// "Edit Mii" from the Wii U Menu (_SYSLaunchMiiStudioDirect) passes only the account slot. Hand Mii Maker that
+	// account's Mii as well. Not for _SYSLaunchMiiStudio: "add a user" expects a new Mii, not the one of an existing account
+	if (strcmp(funcName, "_SYSLaunchMiiStudioDirect") == 0 && !s_miiStudioRequest.hasMii && s_miiStudioRequest.slotId >= 1 && s_miiStudioRequest.slotId <= 12)
 	{
 		FFLData_t accountMii;
 		static_assert(sizeof(FFLData_t) == 0x60);
@@ -548,6 +581,15 @@ void sysappExport__SYSReturnToCallerWithStandardResult(PPCInterpreter_t* hCPU)
 	s_standardResult = result;
 	s_hasStandardResult = true;
 	s_miiStudioRequest.pending = false;
+	if (resultAddr != 0 && memory_isAddressRangeAccessible(resultAddr, 0x20))
+	{
+		std::string dump;
+		for (uint32 i = 0; i < 0x20; i++)
+			dump += fmt::format("{:02x}{}", ((uint8*)memory_getPointerFromVirtualOffset(resultAddr))[i], (i % 4) == 3 ? " " : "");
+		cemuLog_log(LogType::Force, "_SYSReturnToCallerWithStandardResult: result data {}", dump);
+	}
+	if (s_callerAnchor.callerTitleId != 0)
+		s_callerAnchor.returned = true;
 	uint32 r = sysapp::SYSReturnToCaller(nullptr);
 	osLib_returnFromFunction(hCPU, r);
 }
@@ -682,8 +724,10 @@ uint32 _SYSGetAccountArgs(SysAccountArgs18* argsOut)
 
 void sysappExport_SYSGetStandardResult(PPCInterpreter_t* hCPU)
 {
-	// r3 = uint32be* output, r4/r5 = data and size to parse (unknown)
+	// r3 = uint32be* output, r4/r5 = the result data and size from SYSGetStandardArgs
 	uint32 result = s_hasStandardResult ? s_standardResult : 0;
+	if (hCPU->gpr[4] != 0 && hCPU->gpr[5] >= 4 && memory_isAddressRangeAccessible(hCPU->gpr[4], 4))
+		result = *(uint32be*)memory_getPointerFromVirtualOffset(hCPU->gpr[4]);
 	static uint32 s_logCount = 0;
 	if (s_logCount++ < 16)
 		cemuLog_log(LogType::Force, "SYSGetStandardResult(0x{:08x}, 0x{:08x}, 0x{:08x}) -> 0x{:08x}{} (LR 0x{:08x})", hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5], result, s_hasStandardResult ? "" : " (none stored)", hCPU->spr.LR);
@@ -890,11 +934,51 @@ namespace sysapp
 		return 0;
 	}
 
-	// fills the standard (anchor/result) arguments of the current title. No arguments are passed between titles yet
+	// fills the standard (anchor/result) arguments of the current title. Only the anchor and result of a title that
+	// returned to this one (see s_callerAnchor) are passed, other arguments are not passed between titles yet
 	uint32 SYSGetStandardArgs(sysDeserializeStandardArguments_t* argsOut)
 	{
-		if (argsOut)
-			memset(argsOut, 0, sizeof(sysDeserializeStandardArguments_t));
+		if (!argsOut)
+			return 0;
+		memset(argsOut, 0, sizeof(sysDeserializeStandardArguments_t));
+		if (!s_callerAnchor.returned || CafeSystem::GetForegroundTitleId() != s_callerAnchor.callerTitleId)
+			return 0;
+		auto now = std::chrono::steady_clock::now();
+		if (s_callerAnchor.delivered && now - s_callerAnchor.firstDelivery > std::chrono::seconds(30))
+		{
+			s_callerAnchor = {}; // consumed by this run of the caller
+			return 0;
+		}
+		if (!s_callerAnchor.delivered)
+		{
+			// in the caller's system heap, which lives as long as the title
+			s_callerAnchor.anchorBuffer = nullptr;
+			if (!s_callerAnchor.anchor.empty())
+			{
+				uint8* buf = (uint8*)coreinit::OSAllocFromSystem((uint32)s_callerAnchor.anchor.size(), 0x40);
+				if (buf)
+					memcpy(buf, s_callerAnchor.anchor.data(), s_callerAnchor.anchor.size());
+				s_callerAnchor.anchorBuffer = buf;
+			}
+			uint8* res = (uint8*)coreinit::OSAllocFromSystem(4, 0x40);
+			if (res)
+				*(uint32be*)res = s_hasStandardResult ? s_standardResult : 0;
+			s_callerAnchor.resultBuffer = res;
+			s_callerAnchor.delivered = true;
+			s_callerAnchor.firstDelivery = now;
+			cemuLog_log(LogType::Force, "SYSGetStandardArgs: returning the anchor (0x{:x} bytes) and result 0x{:08x} to {:016x} (LR 0x{:08x})", s_callerAnchor.anchor.size(), s_hasStandardResult ? s_standardResult : 0, s_callerAnchor.callerTitleId, PPCInterpreter_getCurrentInstance()->spr.LR);
+			::PPCInterpreter_startHLETraceLogged("caller got its anchor back", 60000, 3000);
+		}
+		if (s_callerAnchor.anchorBuffer)
+		{
+			argsOut->sysAnchor = s_callerAnchor.anchorBuffer;
+			argsOut->sysAnchorSize = (uint32)s_callerAnchor.anchor.size();
+		}
+		if (s_callerAnchor.resultBuffer)
+		{
+			argsOut->sysResult = s_callerAnchor.resultBuffer;
+			argsOut->sysResultSize = 4;
+		}
 		return 0;
 	}
 
