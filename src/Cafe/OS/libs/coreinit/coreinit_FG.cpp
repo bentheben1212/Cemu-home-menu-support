@@ -17,6 +17,8 @@
 
 #define FG_BUCKET_AREA_COUNT	8
 
+void PPCInterpreter_startHLETraceLogged(std::string_view reason, uint32 durationMs, sint32 maxLines); // PPCInterpreterHLE.cpp
+
 namespace coreinit
 {
 	MEMPTR<void> fgAddr = nullptr; // NULL if not in foreground
@@ -171,8 +173,7 @@ namespace coreinit
 		{
 			// diagnostics: the Wii U Menu stops with an assertion right after this when switching users. Log the OS
 			// calls that follow
-			extern void PPCInterpreter_startHLETraceLogged(std::string_view reason, uint32 durationMs, sint32 maxLines);
-			PPCInterpreter_startHLETraceLogged("after OSCopyToClipboard", 3000, 400);
+			::PPCInterpreter_startHLETraceLogged("after OSCopyToClipboard", 3000, 400);
 		}
 		if (size > OS_CLIPBOARD_MAX_SIZE || (size != 0 && data == nullptr))
 			return false;
