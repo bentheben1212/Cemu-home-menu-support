@@ -702,7 +702,6 @@ namespace iosu
 					return ACTResult_AccountDoesNotExist;
 				persistentId = account->persistentId;
 			}
-			s_actAccountUnloaded = false;
 			if (slot != ACT_SLOT_CURRENT)
 				s_actDefaultSlot = slot;
 			if (LaunchSettings::GetPersistentId().has_value() || GetConfig().account.m_persistent_id == persistentId)
@@ -725,6 +724,7 @@ namespace iosu
 				}
 				persistentId = account->persistentId;
 			}
+			s_actAccountUnloaded = false;
 			if (slot != ACT_SLOT_CURRENT && slot != s_actCurrentSlot)
 			{
 				s_actCurrentSlot = slot; // games started afterwards run as this user (save data in /vol/save/<persistent ID>)
