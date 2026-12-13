@@ -159,17 +159,44 @@ namespace coreinit
 		return false;
 	}
 
+	// the clipboard passes data from one title to the next (e.g. the Wii U Menu to the title it switches to). It lives
+	// outside the titles' memory, so it survives title switches
+	static std::vector<uint8> s_clipboard;
+	static std::mutex s_clipboardMutex;
+	static constexpr uint32 OS_CLIPBOARD_MAX_SIZE = 0x10000;
+
+	bool OSCopyToClipboard(const void* data, uint32 size)
+	{
+		cemuLog_log(LogType::Force, "OSCopyToClipboard(0x{:08x}, 0x{:x}) (LR 0x{:08x})", MEMPTR<const void>(data).GetMPTR(), size, PPCInterpreter_getCurrentInstance()->spr.LR);
+		{
+			// diagnostics: the Wii U Menu stops with an assertion right after this when switching users. Log the OS
+			// calls that follow
+			extern void PPCInterpreter_startHLETraceLogged(std::string_view reason, uint32 durationMs, sint32 maxLines);
+			PPCInterpreter_startHLETraceLogged("after OSCopyToClipboard", 3000, 400);
+		}
+		if (size > OS_CLIPBOARD_MAX_SIZE || (size != 0 && data == nullptr))
+			return false;
+		std::unique_lock _l(s_clipboardMutex);
+		s_clipboard.assign((const uint8*)data, (const uint8*)data + size);
+		return true;
+	}
+
 	bool OSCopyFromClipboard(void* data, uint32be* size)
 	{
 		uint32 cSize = *size;
 		if (cSize == 0 && data == nullptr)
 			return false;
-		if (OSGetForegroundBucket(nullptr, nullptr) == false)
-			return false;
-
-		// todo
-
-		*size = 0;
+		std::unique_lock _l(s_clipboardMutex);
+		if (data == nullptr)
+		{
+			*size = (uint32)s_clipboard.size(); // size query
+			return true;
+		}
+		uint32 copySize = std::min<uint32>(cSize, (uint32)s_clipboard.size());
+		if (copySize)
+			memcpy(data, s_clipboard.data(), copySize);
+		*size = copySize;
+		cemuLog_log(LogType::Force, "OSCopyFromClipboard: 0x{:x} bytes", copySize);
 		return true;
 	}
 
@@ -188,6 +215,7 @@ namespace coreinit
 		cafeExportRegister("coreinit", OSGetForegroundBucket, LogType::CoreinitMem);
 		cafeExportRegister("coreinit", OSGetForegroundBucketFreeArea, LogType::CoreinitMem);
 		osLib_addFunction("coreinit", "OSCopyFromClipboard", coreinitExport_OSCopyFromClipboard);
+		cafeExportRegister("coreinit", OSCopyToClipboard, LogType::CoreinitMem);
 	}
 }
 

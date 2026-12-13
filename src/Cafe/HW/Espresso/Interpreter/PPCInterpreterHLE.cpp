@@ -45,6 +45,7 @@ bool PPCInterpreter_isHLETraceActive()
 		sint64 expected = deadline;
 		if (s_hleTraceDeadline.compare_exchange_strong(expected, 0) && _HLETraceLoggingEnabled())
 			cemuLog_log(LogType::Force, "HLE trace: end");
+		s_hleTraceLoggingForced = false;
 		return false;
 	}
 	if (!_HLETraceLoggingEnabled())
@@ -81,6 +82,13 @@ void PPCInterpreter_startHLETraceTitleRunLogged(uint64 titleId, std::string_view
 	PPCInterpreter_startHLETraceEx(fmt::format("whole run of {:016x}, {}", titleId, reason), 24 * 60 * 60 * 1000, 50000);
 	std::unique_lock _l(s_hleTraceMutex);
 	s_hleTraceMaxPerName = 1000;
+}
+
+// a trace window that is logged without CEMU_HLE_TRACE (for a spot being diagnosed)
+void PPCInterpreter_startHLETraceLogged(std::string_view reason, uint32 durationMs, sint32 maxLines)
+{
+	s_hleTraceLoggingForced = true;
+	PPCInterpreter_startHLETraceEx(reason, durationMs, maxLines);
 }
 
 void PPCInterpreter_startHLETrace(std::string_view reason, uint32 durationMs)
