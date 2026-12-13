@@ -293,6 +293,24 @@ namespace coreinit
 					cemuLog_log(LogType::Force, "{}", line);
 				}
 			};
+			// asserts usually test the result of a call made just before them. Also dump the start of the functions
+			// called (bl) shortly before each return address, so the checked condition can be followed
+			std::vector<uint32> calledFuncs;
+			auto collectCalls = [&](uint32 addr) {
+				uint32 start = (addr - 0x40) & ~3;
+				if (!memory_isAddressRangeAccessible(start, addr - start))
+					return;
+				for (uint32 a = start; a < addr - 4; a += 4)
+				{
+					uint32 w = memory_readU32(a);
+					if ((w & 0xFC000003) != 0x48000001) // bl
+						continue;
+					sint32 offset = (sint32)((w & 0x03FFFFFC) << 6) >> 6;
+					uint32 target = a + offset;
+					if (std::find(calledFuncs.begin(), calledFuncs.end(), target) == calledFuncs.end() && calledFuncs.size() < 12)
+						calledFuncs.push_back(target);
+				}
+			};
 			dumpCode(hCPU->spr.LR);
 			uint32 sp = hCPU->gpr[1];
 			for (sint32 frame = 0; frame < 6; frame++)
@@ -302,7 +320,24 @@ namespace coreinit
 				sp = memory_readU32(sp); // back chain
 				if (sp == 0 || !memory_isAddressRangeAccessible(sp, 8))
 					break;
-				dumpCode(memory_readU32(sp + 4));
+				uint32 returnAddr = memory_readU32(sp + 4);
+				dumpCode(returnAddr);
+				if (frame < 3)
+					collectCalls(returnAddr);
+			}
+			for (uint32 func : calledFuncs)
+			{
+				uint32 size = 0x300;
+				if (!memory_isAddressRangeAccessible(func, size))
+					continue;
+				cemuLog_log(LogType::Force, "Called function 0x{:08x}:", func);
+				for (uint32 a = func; a < func + size; a += 0x20)
+				{
+					std::string line = fmt::format("  {:08x}:", a);
+					for (uint32 i = 0; i < 0x20; i += 4)
+						line.append(fmt::format(" {:08x}", memory_readU32(a + i)));
+					cemuLog_log(LogType::Force, "{}", line);
+				}
 			}
 		}
 #ifdef CEMU_DEBUG_ASSERT
