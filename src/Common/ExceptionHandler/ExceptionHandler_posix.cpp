@@ -5,6 +5,8 @@
 #include "config/CemuConfig.h"
 #include "util/helpers/StringHelpers.h"
 #include "ExceptionHandler.h"
+#include "Cafe/HW/Espresso/PPCState.h"
+#include "Cafe/HW/MMU/MMU.h"
 
 #include "Cafe/HW/Espresso/Debugger/GDBStub.h"
 #include "Cafe/HW/Espresso/Debugger/GDBBreakpoints.h"
@@ -132,6 +134,39 @@ void handlerDumpingSignal(int sig, siginfo_t *info, void *context)
 				for (sint32 i = -32; i < 16; i++)
 					hostCode += fmt::format("{}{:02x}", i == 0 ? " [" : (i == 1 ? "] " : " "), ((uint8*)rip)[i]);
 				CrashLog_WriteLine(fmt::format("Host code:{}", hostCode));
+			}
+			// callers: the recompiler keeps the PPC link register and stack pointer in host registers, so the stack is
+			// walked from the guest stack pointer saved in the PPC state and from the return address candidates in r11/r12
+			auto dumpPPCRange = [](const char* label, uint32 start, uint32 size) {
+				for (uint32 offset = 0; offset < size; offset += 0x20)
+				{
+					uint32 addr = start + offset;
+					if (!memory_isAddressRangeAccessible(addr, 0x20))
+						break;
+					std::string line = fmt::format("{} {:08x}:", label, addr);
+					for (uint32 i = 0; i < 0x20; i += 4)
+						line += fmt::format(" {:08x}", _swapEndianU32(*(uint32*)((uint8*)memory_base + addr + i)));
+					CrashLog_WriteLine(line);
+				}
+			};
+			uint32 lrCandidate = (uint32)g[REG_R12];
+			if (lrCandidate >= 0x02000000 && lrCandidate < 0x10000000)
+				dumpPPCRange("Caller", (lrCandidate & ~3u) - 0x100, 0x140);
+			PPCInterpreter_t* hCPUc = PPCInterpreter_getCurrentInstance();
+			if (hCPUc)
+			{
+				uint32 sp = hCPUc->gpr[1];
+				for (sint32 frame = 0; frame < 12 && sp != 0 && memory_isAddressRangeAccessible(sp, 8); frame++)
+				{
+					uint32 backChain = _swapEndianU32(*(uint32*)((uint8*)memory_base + sp));
+					if (backChain == 0 || !memory_isAddressRangeAccessible(backChain + 4, 4))
+						break;
+					uint32 ret = _swapEndianU32(*(uint32*)((uint8*)memory_base + backChain + 4));
+					CrashLog_WriteLine(fmt::format("PPC frame {}: sp {:08x} return address {:08x}", frame, backChain, ret));
+					if (ret >= 0x02000000 && ret < 0x10000000)
+						dumpPPCRange(fmt::format("Frame{}", frame).c_str(), (ret & ~3u) - 0x60, 0x80);
+					sp = backChain;
+				}
 			}
 			uint32 dumpSize = std::min<uint32>(ppcSize, 0x1000);
 			for (uint32 offset = 0; offset < dumpSize; offset += 0x20)
