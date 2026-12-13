@@ -944,7 +944,7 @@ namespace CafeSystem
 		return PREPARE_STATUS_CODE::SUCCESS;
 	}
 
-	PREPARE_STATUS_CODE PrepareForegroundTitleFromStandaloneRPX(const fs::path& path)
+	PREPARE_STATUS_CODE PrepareForegroundTitleFromStandaloneRPX(const fs::path& path, std::optional<TitleId> titleIdOverride)
 	{
 		s_foregroundTitleCompatibility = TitleCompatibility::Default;
 		sLaunchModeIsStandalone = true;
@@ -978,7 +978,13 @@ namespace CafeSystem
 			return PREPARE_STATUS_CODE::INVALID_RPX;
 		uint32 h = generateHashFromRawRPXData(execData->data(), execData->size());
 		sForegroundTitleId = 0xFFFFFFFF00000000ULL | (uint64)h;
-		cemuLog_log(LogType::Force, "Generated placeholder TitleId: {:016x}", sForegroundTitleId);
+		if (titleIdOverride)
+		{
+			sForegroundTitleId = *titleIdOverride;
+			cemuLog_log(LogType::Force, "TitleId: {:016x}", sForegroundTitleId);
+		}
+		else
+			cemuLog_log(LogType::Force, "Generated placeholder TitleId: {:016x}", sForegroundTitleId);
 		// setup memory space and ppc recompiler
         SetupMemorySpace();
         PPCRecompiler_init();
@@ -1051,7 +1057,7 @@ namespace CafeSystem
 	std::string GetForegroundTitleName()
 	{
 		if (sLaunchModeIsStandalone)
-			return "Unknown Game";
+			return sForegroundTitleId == 0x000500101000400Aull ? "Cafe OS" : "Unknown Game"; // root.rpx (Launch Cafe OS)
 		std::string applicationName;
 		applicationName = sGameInfo_ForegroundTitle->GetBase().GetMetaInfo()->GetShortName(GetConfig().console_language);
 		if (applicationName.empty()) //Try to get the English Title

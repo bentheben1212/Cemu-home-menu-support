@@ -508,7 +508,9 @@ bool MainWindow::InstallUpdate(const fs::path& metaFilePath)
 bool MainWindow::FileLoad(const fs::path launchPath, wxLaunchGameEvent::INITIATED_BY initiatedBy)
 {
 	TitleInfo launchTitle{ launchPath };
-	if (launchTitle.IsValid())
+	// "Launch Cafe OS" starting root.rpx: always a standalone executable, with the OS title's id
+	const bool isCafeOSRoot = initiatedBy == wxLaunchGameEvent::INITIATED_BY::CAFE_OS && boost::iends_with(_pathToUtf8(launchPath.filename()), ".rpx");
+	if (launchTitle.IsValid() && !isCafeOSRoot)
 	{
 		// the title might not be in the TitleList, so we add it as a temporary entry
 		CafeTitleList::AddTitleFromPath(launchPath);
@@ -546,9 +548,9 @@ bool MainWindow::FileLoad(const fs::path launchPath, wxLaunchGameEvent::INITIATE
 		// title is invalid, if it's an RPX/ELF we can launch it directly
 		// otherwise it's an error
 		CafeTitleFileType fileType = DetermineCafeSystemFileType(launchPath);
-		if (fileType == CafeTitleFileType::RPX || fileType == CafeTitleFileType::ELF)
+		if (fileType == CafeTitleFileType::RPX || fileType == CafeTitleFileType::ELF || isCafeOSRoot)
 		{
-			CafeSystem::PREPARE_STATUS_CODE r = CafeSystem::PrepareForegroundTitleFromStandaloneRPX(launchPath);
+			CafeSystem::PREPARE_STATUS_CODE r = CafeSystem::PrepareForegroundTitleFromStandaloneRPX(launchPath, isCafeOSRoot ? std::optional<TitleId>(CafeBoot::OS_TITLE_ID) : std::nullopt);
 			if (r != CafeSystem::PREPARE_STATUS_CODE::SUCCESS)
 			{
 				cemu_assert_debug(false); // todo
@@ -704,6 +706,11 @@ void MainWindow::LaunchCafeOS()
 	if (!boot.success)
 	{
 		wxMessageBox(wxString::FromUTF8(boot.error), _("Launch Cafe OS"), wxOK | wxCENTRE | wxICON_ERROR);
+		return;
+	}
+	if (!boot.rootRpxPath.empty())
+	{
+		FileLoad(boot.rootRpxPath, wxLaunchGameEvent::INITIATED_BY::CAFE_OS); // root starts the master title
 		return;
 	}
 	TitleInfo titleInfo;

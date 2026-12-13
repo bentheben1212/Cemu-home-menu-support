@@ -5,6 +5,9 @@
 // game list. See CafeBoot.cpp for what a real console runs between power-on and the Wii U Menu and what Cemu does
 namespace CafeBoot
 {
+	// the OS title: system libraries and root.rpx, the first process the kernel starts
+	constexpr TitleId OS_TITLE_ID = 0x000500101000400Aull;
+
 	// the title a console starts at power-on: system.xml's default_title_id if it is installed, otherwise the Wii U Menu
 	// of any region that is installed. nullopt if no Wii U Menu is installed
 	std::optional<TitleId> FindDefaultTitle();
@@ -12,11 +15,15 @@ namespace CafeBoot
 	struct BootResult
 	{
 		bool success{};
-		TitleId titleId{}; // title to launch as the first foreground title
+		TitleId titleId{}; // title to launch as the first foreground title (the default title)
+		fs::path rootRpxPath; // if set, launch this root.rpx (as title OS_TITLE_ID) instead; it starts titleId
 		std::string error; // shown to the user when success is false
 	};
 
 	// runs the startup steps (currently: config checks and a boot survey written to log.txt) and returns the title to
 	// launch. Call from the UI thread before launching; nothing is running yet
 	BootResult PrepareBoot();
+
+	// the default title of the current boot (set by PrepareBoot), for root's OSLaunchTitlel and the fallback
+	TitleId GetBootDefaultTitle();
 }

@@ -4,6 +4,7 @@
 #include "config/ActiveSettings.h"
 #include "config/CemuConfig.h"
 #include "util/helpers/helpers.h"
+#include "Common/FileStream.h"
 #include <pugixml.hpp>
 #include <boost/algorithm/string.hpp>
 
@@ -13,16 +14,23 @@
    1) boot0 -> boot1 -> IOSU (fw.img). IOSU's MCP reads /sys/config/system.xml: default_os_id (the OS title,
       00050010-1000400A) and default_title_id (the Wii U Menu of the console's region, 00050010-10040x00). MCP then starts
       the Cafe OS kernel. Cemu's IOSU is already "up" when a title starts, so nothing of this step needs emulating.
-   2) The kernel starts root.rpx (code/ of the OS title) as the first PowerPC process. root decides what to launch:
-      the default title, or first-time setup depending on cafe.initial_launch (0xFF after a format). It probably stays
-      resident; Cemu runs one title at a time, so it can't keep running next to the Wii U Menu yet.
-   3) The boot logo / "Please wait" screen: where it comes from (root, a system data title, the Wii U Menu itself) is
-      not known yet.
+   2) The kernel starts root.rpx (code/ of the OS title, no cos.xml) as the first PowerPC process. root draws the boot
+      splash and plays the boot sound (transition audio), clears the process memory areas, sets up AVM/netconf/UVD and
+      input, then starts the "master title" (the Wii U Menu) with OSLaunchTitlel. It stays resident: it waits for the
+      master title's exit, restarts it after a crash, handles standby, shutdown and reboot.
+   3) The splash and boot sound are splash.z and sound.z in system data title 0005001b-10057000. root reads no files,
+      so they reach it through the kernel (probably the shared data area, __OSRootLoadShared/OSGetSharedData).
+   Eco mode runs ecop (00050010-10066000, eco_process.rpx) instead.
 
-   What Cemu does now: reads the boot config, writes a boot survey to log.txt (system.xml, cafe.xml boot values, the OS
-   title's app.xml/cos.xml, root.rpx's imports and notable strings, every installed system title) and launches the
-   default title directly. Running root.rpx comes next, using what the survey shows. "Fast boot to Wii U Menu" skips
-   the boot sequence. */
+   What Cemu does: reads the boot config, writes a boot survey to log.txt, then runs root.rpx as title OS_TITLE_ID
+   (standalone launch of the extracted OS title). root's OSLaunchTitlel becomes a normal title switch to the master
+   title (coreinit_Root.cpp). If root panics, sends a fatal error or hasn't started a title after a few seconds, Cemu
+   starts the default title directly. Without an extracted root.rpx the default title is started directly.
+   "Fast boot to Wii U Menu" skips all of this.
+
+   Known gap: root doesn't stay resident (Cemu runs one title at a time), so crash auto-restart, standby and reboot are
+   missing. Intended fix: keep root as a suspended background process with the process-suspend system
+   (CafeProcess.cpp), resumed when the master title exits or crashes. */
 
 // rpl.cpp: file from code/ of the system libraries title (00050010-1000400A), extracted or NUS
 extern std::optional<std::vector<uint8>> RPLLoader_GetFirmwareLibrary(std::string_view fileName);
@@ -458,36 +466,110 @@ namespace CafeBoot
 		return std::nullopt;
 	}
 
+	static TitleId s_bootDefaultTitle = 0;
+
+	TitleId GetBootDefaultTitle()
+	{
+		if (s_bootDefaultTitle == 0)
+			s_bootDefaultTitle = FindDefaultTitle().value_or(0x0005001010040100ull);
+		return s_bootDefaultTitle;
+	}
+
+	// root.rpx as a file Cemu can launch: only an extracted OS title in mlc01 (a NUS-format title can't be launched yet)
+	static std::optional<fs::path> FindExtractedRootRpx()
+	{
+		fs::path dir = ActiveSettings::GetMlcPath();
+		for (std::string_view c : { "sys", "title", "00050010", "1000400a", "code", "root.rpx" })
+		{
+			auto child = FindChildCaseInsensitive(dir, c);
+			if (!child)
+				return std::nullopt;
+			dir = *child;
+		}
+		return dir;
+	}
+
+	// the boot splash and boot sound (system data title 0005001b-10057000). How root gets them is not known yet
+	// (probably the kernel loads them into the shared data area, see __OSRootLoadShared): log their format
+	static void SurveySplashData()
+	{
+		for (const char* name : { "splash.z", "sound.z" })
+		{
+			fs::path path = ActiveSettings::GetMlcPath("sys/title/0005001b/10057000/content/{}", name);
+			auto data = FileStream::LoadIntoMemory(path);
+			if (!data)
+			{
+				cemuLog_log(LogType::Force, "boot: no {} (title 0005001b-10057000)", name);
+				continue;
+			}
+			std::string head;
+			for (size_t i = 0; i < std::min<size_t>(data->size(), 16); i++)
+				head += fmt::format("{:02x}", (*data)[i]);
+			cemuLog_log(LogType::Force, "boot: {}: {} bytes, starts with {}", name, data->size(), head);
+			// zlib stream, possibly after a 4-byte size (like RPX sections)
+			for (size_t skip : { 0, 4 })
+			{
+				if (data->size() <= skip)
+					continue;
+				std::vector<uint8> compressed(data->begin() + skip, data->end());
+				auto decompressed = zlibDecompress(compressed, 0x100000);
+				if (!decompressed)
+					continue;
+				std::string dhead;
+				for (size_t i = 0; i < std::min<size_t>(decompressed->size(), 32); i++)
+					dhead += fmt::format("{:02x}", (*decompressed)[i]);
+				cemuLog_log(LogType::Force, "boot: {}: zlib at +{} -> {} bytes, starts with {}{}", name, skip, decompressed->size(), dhead,
+					skip == 4 ? fmt::format(" (size field 0x{:08x})", ((uint32)(*data)[0] << 24) | ((uint32)(*data)[1] << 16) | ((uint32)(*data)[2] << 8) | (*data)[3]) : "");
+				break;
+			}
+		}
+	}
+
 	BootResult PrepareBoot()
 	{
 		CafeTitleList::WaitForMandatoryScan();
 		cemuLog_log(LogType::Force, "------- Launch Cafe OS -------");
+		s_bootDefaultTitle = 0;
+		BootResult result;
 		auto defaultTitle = FindDefaultTitle();
 		if (!defaultTitle)
 		{
 			cemuLog_log(LogType::Force, "boot: no Wii U Menu installed (00050010-10040x00 in mlc01/sys/title)");
-			return { false, 0, "The Wii U Menu isn't installed.\nCafe OS needs the Wii U Menu title (00050010-10040000, -10040100 or -10040200) in mlc01/sys/title from your console." };
+			result.error = "The Wii U Menu isn't installed.\nCafe OS needs the Wii U Menu title (00050010-10040000, -10040100 or -10040200) in mlc01/sys/title from your console.";
+			return result;
 		}
+		s_bootDefaultTitle = *defaultTitle;
+		result.success = true;
+		result.titleId = *defaultTitle;
 		if (GetConfig().fast_boot_wiiu_menu)
 		{
 			cemuLog_log(LogType::Force, "boot: \"Fast boot to Wii U Menu\" is on, skipping the boot sequence, starting {:016x} ({})", *defaultTitle, GetTitleName(*defaultTitle));
-			return { true, *defaultTitle, {} };
+			return result;
 		}
 		BootConfig cfg = ReadBootConfig();
 		SurveyOSTitle();
 		SurveySystemTitles();
+		SurveySplashData();
 		if (cfg.eco.value_or(0) != 0)
-			cemuLog_log(LogType::Force, "boot: cafe.eco is {} (meaning unknown, maybe system.xml's default_eco_title_id is started instead)", *cfg.eco);
+			cemuLog_log(LogType::Force, "boot: cafe.eco is {} (eco mode; the console runs ecop, 00050010-10066000)", *cfg.eco);
 		if (cfg.fastBoot.value_or(0) != 0)
 			cemuLog_log(LogType::Force, "boot: cafe.fast_boot is {} (meaning unknown)", *cfg.fastBoot);
-		cemuLog_log(LogType::Force, "boot: the root process (root.rpx) isn't run yet, launching the default title directly");
 		if (NeedsInitialSetup(cfg))
 		{
 			if (auto setupTitle = LaunchInitialSetup(cfg))
-				return { true, *setupTitle, {} };
+			{
+				result.titleId = *setupTitle;
+				return result;
+			}
 		}
-		cemuLog_log(LogType::Force, "boot: starting {:016x} ({})", *defaultTitle, GetTitleName(*defaultTitle));
+		if (auto rootRpx = FindExtractedRootRpx())
+		{
+			result.rootRpxPath = *rootRpx;
+			cemuLog_log(LogType::Force, "boot: starting the root process ({}), it starts the master title; default title {:016x} ({})", _pathToUtf8(*rootRpx), *defaultTitle, GetTitleName(*defaultTitle));
+		}
+		else
+			cemuLog_log(LogType::Force, "boot: no extracted mlc01/sys/title/00050010/1000400A/code/root.rpx, starting {:016x} ({}) directly", *defaultTitle, GetTitleName(*defaultTitle));
 		cemuLog_log(LogType::Force, "------------------------------");
-		return { true, *defaultTitle, {} };
+		return result;
 	}
 }

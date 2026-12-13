@@ -4,6 +4,7 @@
 #include "Cafe/OS/RPL/rpl_symbol_storage.h"
 
 #include "Cafe/OS/libs/coreinit/coreinit_Misc.h"
+#include "Cafe/OS/libs/coreinit/coreinit_Root.h"
 #include "Cafe/CafeSystem.h"
 
 // includes for Initialize coreinit submodules
@@ -355,6 +356,8 @@ namespace coreinit
 			coreinit::__LaunchByTitleId(mainAppTitleId, 0, nullptr); // suspends this thread and switches title
 			return;
 		}
+		if (coreinit::__OSRootFallback("OSPanic in root.rpx"))
+			return; // Launch Cafe OS: the root process failed, the default title is started instead
 		cemuLog_log(LogType::Force, "OSPanic: halting thread");
 		while (true)
 			coreinit::OSSuspendThread(coreinit::OSGetCurrentThread());
@@ -450,6 +453,7 @@ namespace coreinit
 			// misc exports
 			coreinit::miscInit();
 			coreinit::InitializeTransitionAudio();
+			coreinit::InitializeRoot();
 			osLib_addFunction("coreinit", "OSGetSharedData", coreinitExport_OSGetSharedData);
 			osLib_addFunction("coreinit", "UCReadSysConfig", coreinitExport_UCReadSysConfig);
 			osLib_addFunction("coreinit", "UCWriteSysConfig", coreinitExport_UCWriteSysConfig);

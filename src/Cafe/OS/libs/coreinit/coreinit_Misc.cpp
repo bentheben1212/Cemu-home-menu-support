@@ -11,6 +11,7 @@
 #include "Cafe/OS/libs/coreinit/coreinit_MessageQueue.h"
 #include "Cafe/OS/libs/coreinit/coreinit_OSScreen.h"
 #include "Cafe/CafeSystem.h"
+#include "Cafe/CafeBoot.h"
 #include "Cafe/TitleList/TitleId.h"
 #include "Cafe/Filesystem/fsc.h"
 #include "config/LaunchSettings.h"
@@ -643,6 +644,15 @@ namespace coreinit
 		WriteCafeConsole(CafeLogType::OSCONSOLE, tmpBuffer, len + prefixLen);
 	}
 
+	void COSInfo(int moduleId, const char* format)
+	{
+		ppc_define_va_list(2, 0);
+		char tmpBuffer[1024];
+		int prefixLen = sprintf(tmpBuffer, "[COSInfo-%d] ", moduleId);
+		sint32 len = ppc_vprintf(format, tmpBuffer + prefixLen, sizeof(tmpBuffer) - prefixLen, &vargs);
+		WriteCafeConsole(CafeLogType::OSCONSOLE, tmpBuffer, len + prefixLen);
+	}
+
 	void OSLogPrintf(int ukn1, int ukn2, int ukn3, const char* format)
 	{
 		ppc_define_va_list(4, 0);
@@ -793,11 +803,21 @@ namespace coreinit
 		// the Wii U Menu restarting after another title: log what it reads at startup (which user it loads)
 		if ((titleId >> 32) == 0x00050010 && ((uint32)titleId & 0xFFFF00FF) == 0x10040000 && currentTitleId != titleId)
 			::PPCInterpreter_startHLETraceLogged("Wii U Menu restart", 6000, 2500);
-		if (titleId == s_callerTitleId && titleId != 0 && !_IsAppletTitle(titleId))
-			s_mainAppTitleId = titleId; // returning to the caller (e.g. Mii Maker back to the Wii U Menu): it is the main app again
-		else if (!_IsAppletTitle(currentTitleId))
-			s_mainAppTitleId = currentTitleId; // leaving a main app: it becomes the caller of whatever we launch
-		s_callerTitleId = currentTitleId;
+		if (currentTitleId == CafeBoot::OS_TITLE_ID)
+		{
+			// the root process starting the master title (Launch Cafe OS): like a title started directly, the master
+			// title is the main app and has no caller. Root doesn't stay resident (see CafeBoot.cpp)
+			s_mainAppTitleId = _IsAppletTitle(titleId) ? 0 : titleId;
+			s_callerTitleId = 0;
+		}
+		else
+		{
+			if (titleId == s_callerTitleId && titleId != 0 && !_IsAppletTitle(titleId))
+				s_mainAppTitleId = titleId; // returning to the caller (e.g. Mii Maker back to the Wii U Menu): it is the main app again
+			else if (!_IsAppletTitle(currentTitleId))
+				s_mainAppTitleId = currentTitleId; // leaving a main app: it becomes the caller of whatever we launch
+			s_callerTitleId = currentTitleId;
+		}
 		s_startedViaTitleSwitch = true;
 		s_queuedTitleSwitch.store(0);
 		cemuLog_log(LogType::Force, "Title switch: {:016x} -> {:016x} (main app {:016x})", currentTitleId, titleId, s_mainAppTitleId);
@@ -823,6 +843,25 @@ namespace coreinit
 			CafeSystem::SetOverrideArgs(noArgs);
 			OSLauncherThread(titleId);
 		}).detach();
+	}
+
+	uint32 __OSGetProcessGeneration()
+	{
+		return s_processGeneration.load();
+	}
+
+	// switches to titleId from a host thread (watchdogs), if the process started as generation is still running
+	bool __OSForceTitleSwitchFromHost(uint64 titleId, uint32 generation, const char* reason)
+	{
+		if (generation != s_processGeneration.load() || !CafeSystem::IsTitleRunning())
+			return false;
+		s_forcedSwitchInProgress = true;
+		cemuLog_log(LogType::Force, "System: {}, switching to {:016x}", reason, titleId);
+		_BeginTitleSwitch(titleId);
+		std::vector<std::string> noArgs;
+		CafeSystem::SetOverrideArgs(noArgs);
+		OSLauncherThread(titleId);
+		return true;
 	}
 
 	uint32 __LaunchByTitleId(uint64 titleId, uint32 argc, MEMPTR<char>* argv)
@@ -1363,6 +1402,7 @@ namespace coreinit
 
 		cafeExportRegister("coreinit", COSVReport, LogType::Placeholder);
 		cafeExportRegister("coreinit", COSWarn, LogType::Placeholder);
+		cafeExportRegister("coreinit", COSInfo, LogType::Placeholder);
 		cafeExportRegister("coreinit", OSReport, LogType::Placeholder);
 		cafeExportRegister("coreinit", OSVReport, LogType::Placeholder);
 		cafeExportRegister("coreinit", OSLogPrintf, LogType::Placeholder);

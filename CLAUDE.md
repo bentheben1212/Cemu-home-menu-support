@@ -49,15 +49,24 @@ current title and starts the next, like the console's launcher.
   Menu reads its anchor, result and the account slot to load from `_SYSGetLauncherArgs`.
 - OSPanic in a title started by another returns to the main app instead of hanging.
 
-**Launch Cafe OS** (`CafeBoot.cpp`, File menu and the pinned first game list entry). Boots like a console:
-- Real sequence: IOSU MCP reads `sys/config/system.xml` (`default_os_id`, `default_title_id`), the kernel starts
-  `root.rpx` (OS title `00050010-1000400A`) as the first process, root starts the default title or first-time setup
-  (`cafe.initial_launch` 0xFF). Where the boot logo comes from is unknown.
-- Now: logs a boot survey (`boot:` lines: system.xml, cafe.xml boot values, OS title app.xml/cos.xml, root.rpx imports
-  and strings, every system title) and launches `default_title_id` / the Wii U Menu directly. Next: run root.rpx.
+**Launch Cafe OS** (`CafeBoot.cpp`, `coreinit_Root.cpp`, File menu and the pinned first game list entry).
+- Real sequence: IOSU MCP reads `sys/config/system.xml` (`default_os_id`, `default_title_id`; on the console's SLC), the
+  kernel starts `root.rpx` (OS title `00050010-1000400A`, no cos.xml) as the first process. root draws the boot splash,
+  plays the boot sound as transition audio, then starts the master title (Wii U Menu) with `OSLaunchTitlel` and stays
+  resident (restarts it after a crash, standby, shutdown, reboot). Splash and sound: `splash.z`/`sound.z` in
+  `0005001b-10057000`; root reads no files, they come through the kernel (probably shared data, `__OSRootLoadShared`).
+- Eco mode runs ecop, `00050010-10066000` (`eco_process.rpx`), instead of the Wii U Menu.
+- Cemu: boot survey (`boot:` lines), then runs an extracted `root.rpx` standalone as title `000500101000400A`.
+  root's `OSLaunchTitlel` is a normal title switch; the master title becomes the main app with no caller. Root's other
+  kernel calls are logged stubs (`root:` lines, first 16 calls each). Fallback to the default title on OSPanic,
+  `OSSendFatalError` or no title after 10 s (watchdog); an HLE trace runs for root's first 10 s. No extracted
+  root.rpx: the default title starts directly.
 - `NeedsInitialSetup`/`LaunchInitialSetup` is the hook for the System Manager phase (first-time setup).
 - Settings: "Fast boot to Wii U Menu" (skips the sequence), "Show system titles in game list" (default off; system
   titles `0005001x`/`00050030` are hidden, the "Launch Cafe OS" entry shows when the Wii U Menu is installed).
+- Known gap: root doesn't stay resident (one process at a time), so crash auto-restart, standby and reboot are
+  missing. Intended fix: keep root as a suspended background process with the process-suspend system, resumed when the
+  master title exits or crashes.
 
 **HOME Menu (HBM).** The real HOME Menu applet runs over the Wii U Menu or a game. The foreground handshake
 (`OSSendAppSwitchRequest`, release/acquire) is emulated. Close Software launches the Wii U Menu and discards the
@@ -135,5 +144,5 @@ Auto uses the real library when the RPL and its resource file exist. Env vars `C
 - Physical keyboard typing into the real swkbd (fake USB keyboard via `nsyskbd`) and dead-key/accent composition in
   the KPR queue.
 - Process suspend is Linux only; other platforms close and restart the title.
-- Boot: run `root.rpx` as the first process (push 2 of "boot like a console"), first-time setup when
-  `cafe.initial_launch` is 0xFF, the boot logo.
+- Boot: root's splash and boot sound (how `splash.z`/`sound.z` reach root), root resident as a suspended background
+  process, first-time setup when `cafe.initial_launch` is 0xFF, eco mode (ecop).

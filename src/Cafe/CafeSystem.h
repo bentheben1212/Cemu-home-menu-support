@@ -42,7 +42,7 @@ namespace CafeSystem
     void Shutdown();
 
 	PREPARE_STATUS_CODE PrepareForegroundTitle(TitleId titleId);
-	PREPARE_STATUS_CODE PrepareForegroundTitleFromStandaloneRPX(const fs::path& path);
+	PREPARE_STATUS_CODE PrepareForegroundTitleFromStandaloneRPX(const fs::path& path, std::optional<TitleId> titleIdOverride = std::nullopt); // titleIdOverride: use this title id instead of a placeholder
 	void LaunchForegroundTitle();
 	bool IsTitleRunning();
 
