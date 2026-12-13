@@ -1,0 +1,127 @@
+# CLAUDE.md
+
+Fork of Cemu whose goal is running the **native Cafe OS** (Wii U Menu, HOME Menu, applets, Mii Maker, system
+libraries) from a console dump inside Cemu, instead of Cemu's built-in replacements. The user tests on Linux
+(NVIDIA, Vulkan) with the CI AppImage and sends `log.txt`.
+
+## Rules
+
+- **Never commit** keys, firmware, system titles, `mlc01` contents or account data (`account.dat`, Mii data,
+  `persisid.dat`). Account files hold personal data: don't ask for them, copy them or use them as test data. Work from
+  field names and log lines; test data must be synthetic.
+- **Explain the plan first** for any new feature and wait for the user's OK. Small follow-up fixes from a log don't
+  need a separate plan.
+- The user builds nothing locally: push, wait for CI, the user tests the AppImage and sends `log.txt`.
+- Ask before code writes to the user's account files in a new way.
+- Develop on the `claude/…` branch; update `main` (fast-forward) only when the user asks.
+- No model names in commits or code. Commit messages end with the session's attribution lines.
+
+## Build and test
+
+- CI: `.github/workflows/dev_appimage.yml` builds an AppImage for every push to `claude/**` (ccache, ~6 min; a change
+  to a widely included header such as `config/CemuConfig.h` or `Account/Account.h` recompiles most files, ~23 min).
+  Check runs with `gh api repos/<owner>/<repo>/actions/runs/<id>`.
+- Local check (no full build here): `clang++ -std=c++20 -fsyntax-only -w -include src/Common/precompiled.h -Isrc
+  -Isrc/Cafe -Isrc/Common -Isrc/gui/interface -Idependencies/Vulkan-Headers/include -Idependencies/ZArchive/include
+  -Idependencies/imgui -DFMT_HEADER_ONLY -DENABLE_VULKAN=1 -DENABLE_OPENGL=1 <file>`. It can't catch link errors and
+  can't compile wxWidgets GUI files; CI is the first check for those.
+- Declare `extern` helper functions at global scope, not inside `namespace coreinit` etc. (that caused a link error).
+- The first log line `Init Cemu <hash>` shows which build the user ran; check it before analysing a log.
+- Environment variables set by the user don't reliably reach Cemu. Prefer diagnostics that turn on automatically
+  (e.g. a short HLE trace started by the code path being debugged) over asking for a variable.
+- Debug aids: OSPanic and crash logs name the HLE function or dump the recompiled PPC function, its callers and the
+  functions called before an assert (`coreinit.cpp` OSPanic, `ExceptionHandler_posix.cpp`). Disassemble dumped words
+  with `llvm-mc --disassemble -triple=powerpc-unknown-linux-gnu`. `PPCInterpreter_startHLETraceLogged(reason, ms,
+  lines)` logs OS calls for a while. `CEMU_HLE_TRACE`, `CEMU_HLE_TRACE_TITLE`, `CEMU_TRACE_THREAD` exist too.
+
+## Architecture
+
+**One process at a time.** Cemu runs one title. A title switch (`coreinit_Misc.cpp`, `_BeginTitleSwitch`) ends the
+current title and starts the next, like the console's launcher.
+- Caller and main app are tracked host-side (`s_callerTitleId`, `s_mainAppTitleId`). Applets (title type
+  `00050030`, `SYSTEM_OVERLAY`) never become the main app. A title returning to its caller (e.g. Mii Maker to the Wii
+  U Menu) makes the caller the main app again.
+- `sysapp.cpp` implements the launch/return calls: `SYSLaunchMenu`, `_SYSSwitchTo*`, `_SYSLaunchMiiStudio(Direct)`,
+  `SYSReturnToCaller`, `_SYSReturnToCallerWithStandardResult`, `_SYSGetLauncherArgs`, `_SYSGetMiiStudioArgs`,
+  Electronic Manual, eShop, Miiverse.
+- **Copy data** (`coreinit_FG.cpp`, `__OSCarryCopyDataToNextTitle`) is carried host-side across a switch and written
+  back into the next title's foreground bucket. Standard args (`sys:anchor`, `sys:result`) go through it; the Wii U
+  Menu reads its anchor, result and the account slot to load from `_SYSGetLauncherArgs`.
+- OSPanic in a title started by another returns to the main app instead of hanging.
+
+**HOME Menu (HBM).** The real HOME Menu applet runs over the Wii U Menu or a game. The foreground handshake
+(`OSSendAppSwitchRequest`, release/acquire) is emulated. Close Software launches the Wii U Menu and discards the
+suspended title.
+
+**Process suspend and remapping** (Linux, `CafeProcess.cpp`, design and audit in `docs/process-suspend-audit.md`).
+The title under the HOME Menu stays alive and frozen, as on the console.
+- Guest memory is shared memory: every process uses the same guest addresses, and switching remaps them onto the
+  process's own memory. Nothing is copied.
+- Host C++ state belonging to a title registers with `CAFE_PROCESS_STATE(var)` (`CafeProcessState.h`) and is saved
+  and reset on suspend, restored on resume. `CafeStaticVar` (COS) blocks are detached and reattached.
+- The GPU thread and its texture/buffer caches stay alive (cache owner ids per process); the suspended title's
+  volumes and save mounts stay open under hidden mount points.
+- Setting **Options → General settings → "Suspend software in HOME Menu"** (default on). Overrides:
+  `CEMU_PROCESS_MEMORY=shared|private`, `CEMU_PROCESS_SUSPEND=1|0`. Off: the title is closed and restarted.
+- Any new HLE module with host-side state (heaps, handles, counters) that applets also use must register that state,
+  or the applet overwrites it (example: `nn_fp` crashed the resumed Wii U Menu).
+
+**Real system libraries.** `RPLLoader_GetFirmwareLibrary()` loads RPLs from the system libraries title
+`mlc01/sys/title/00050010/1000400A`. Table in `src/config/SystemLibraries.h`, shown in **General settings → System
+libraries** with Auto / Wii U / Cemu per library:
+- `erreula` (needs `erreula.pack`, title `0005001b-10051000`)
+- `swkbd` (needs `swkbd.pack`, title `0005001b-1004f000`); typing uses the `nsyskbd` KPR queue (`KPRPutChar` etc.)
+
+Auto uses the real library when the RPL and its resource file exist. Env vars `CEMU_ERREULA` / `CEMU_SWKBD`
+(`auto|native|hle`) override and grey out the setting. A new library is one table entry.
+
+**UC config.** `coreinit_MCP.cpp` backs the UC system config (`UCReadSysConfig` etc.) with the console's
+`mlc01/sys/config/*.xml` files instead of fixed values.
+
+**Accounts** (`iosu_act.cpp`, `nn_act.cpp`, `Account/Account.cpp`).
+- Every account in `mlc01/usr/save/system/act/` gets a slot; slot 1 is the account selected in Cemu.
+- `UnloadConsoleAccount` makes `GetSlotNo` return 0 to the Wii U Menu only (opens its user selection). Other titles,
+  like the HOME Menu, keep seeing the last account.
+- Mii pictures from `UpdateMii` are stored as `cemu_miiimgNN.dat` next to `account.dat` (Cemu's own format; the
+  console gets them from the server). `GetMiiImageEx` returns them.
+- Add a user: `CreateConsoleAccount` makes an in-memory, uncommitted account in the next slot; `CommitConsoleAccount`
+  writes `account.dat`, the images and `persisid.dat`.
+- Cemu's account settings **Create** offers "Use the Wii U Menu": starts the menu, which opens its user selection
+  after its own startup `LoadConsoleAccount` (`RequestUserSelectionAtStart`).
+
+## Design decisions and why
+
+- **Real Cafe OS components over HLE replacements**, with HLE kept as a fallback (System libraries setting).
+- **Remap instead of copying memory** for suspend: copying hundreds of MB per switch is slow; decaf-emu's kernel
+  remaps.
+- **Keep the GPU thread alive** across suspend instead of restarting it and reading textures back (the readback
+  approach was slow and incomplete, removed in `ac6aee5`).
+- **Account changes only through the Wii U's own software** (Mii Maker, the menu): Cemu-made Miis are placeholders
+  Mii Maker can't find in its database, and editing them crashed Mii Maker.
+- **Defensive fallbacks instead of crashes** where guest data is bad (AX voices with invalid sample memory are
+  stopped, null message queues fail, null GX2 buffers are ignored), always with a log line.
+
+## Tried and rejected
+
+- Passing the menu's anchor through `SYSGetStandardArgs`: the Wii U Menu never calls it; it reads `_SYSGetLauncherArgs`.
+- Handing Mii Maker the account's Mii for every launch: made "add a user" overwrite an existing account. Only for
+  `_SYSLaunchMiiStudioDirect` (Edit Mii).
+- Reporting "no account" from the Wii U Menu's first startup check: it stops itself (black screen). Apply it after
+  its startup `LoadConsoleAccount`.
+- Muting AX voices with invalid memory: the voice never finished and stalled the menu's sound. Stop it instead.
+- Clearing 32 bytes of Mii Maker's request buffer, a static guest buffer for its Mii: crashes; write only the known
+  fields and allocate from the system heap.
+
+## Open work
+
+- New accounts are saved with birthday and gender 0: the menu commits before asking for them; how it passes them later
+  is unknown (look for unsupported `nn_act` setters in a log).
+- Opening the Wii U Menu directly on "Add a user" (maybe a `_SYSGetLauncherArgs` mode value); currently it opens the
+  user selection.
+- A valid default Mii for accounts made with "Create in Cemu", added to Mii Maker's database.
+- A sound on the NNID screen of "add a user" has no data (address 0); stopped, cause unknown.
+- Mii Maker takes ~5 s to return to the caller (Cemu waits, then switches).
+- Linking a Nintendo Network ID fails; Pretendo support is a later phase.
+- Physical keyboard typing into the real swkbd (fake USB keyboard via `nsyskbd`) and dead-key/accent composition in
+  the KPR queue.
+- Process suspend is Linux only; other platforms close and restart the title.
