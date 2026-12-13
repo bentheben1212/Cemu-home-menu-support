@@ -62,6 +62,7 @@ namespace iosu
 		uint32 LoadConsoleAccount(uint8 slot, uint32 loadOption, bool hasPassword, bool isTimeoutRequired);
 		uint32 UnloadConsoleAccount();
 		bool IsAccountUnloaded();
+		void RequestUserSelectionAtStart();
 		uint32 CreateConsoleAccount(uint8& slotOut);
 		uint32 CommitConsoleAccount(uint8 slot);
 		bool IsCommitted(uint8 slot);

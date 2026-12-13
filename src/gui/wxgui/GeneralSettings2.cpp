@@ -53,6 +53,8 @@
 #include "Cafe/CafeSystem.h"
 #include "Cemu/ncrypto/ncrypto.h"
 #include "Cafe/TitleList/TitleList.h"
+#include "Cafe/OS/libs/sysapp/sysapp.h"
+#include "Cafe/IOSU/legacy/iosu_act.h"
 #include "wxHelper.h"
 
 #include "util/ScreenSaver/ScreenSaver.h"
@@ -1529,6 +1531,32 @@ void GeneralSettings2::ResetAccountInformation()
 void GeneralSettings2::OnAccountCreate(wxCommandEvent& event)
 {
 	wxASSERT(Account::HasFreeAccountSlots());
+
+	// with the Wii U Menu installed, create the user there like on a console: Mii from Mii Maker, profile, saved
+	// by the menu. Cemu's own accounts get a placeholder Mii that Mii Maker can't edit
+	if (const uint64 menuTitleId = sysapp::GetWiiUMenuTitleId(); menuTitleId != 0)
+	{
+		TitleInfo menuInfo;
+		if (CafeTitleList::GetFirstByTitleId(menuTitleId, menuInfo))
+		{
+			wxMessageDialog ask(this,
+				_("Create the new user in the Wii U Menu, like on a console?\n\n"
+				  "Yes: starts the Wii U Menu at its user selection screen. Choose \"Add a user\" there to pick or make a Mii and set up the profile.\n"
+				  "No: creates a basic user here in Cemu. Its Mii is a placeholder that Mii Maker can't edit."),
+				_("Create account"), wxYES_NO | wxCANCEL | wxYES_DEFAULT | wxICON_QUESTION);
+			ask.SetYesNoCancelLabels(_("Use the Wii U Menu"), _("Create in Cemu"), _("Cancel"));
+			const int answer = ask.ShowModal();
+			if (answer == wxID_CANCEL)
+				return;
+			if (answer == wxID_YES)
+			{
+				iosu::act::RequestUserSelectionAtStart();
+				m_launch_after_close = menuInfo.GetPath();
+				Close();
+				return;
+			}
+		}
+	}
 
 	wxCreateAccountDialog dialog(this);
 	if (dialog.ShowModal() == wxID_CANCEL)

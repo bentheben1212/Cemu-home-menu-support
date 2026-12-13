@@ -86,6 +86,7 @@ static uint8 s_actNumAccounts = 0;
 static std::atomic<uint8> s_actCurrentSlot = 1; // set by LoadConsoleAccount. Slot 1 is the account selected in Cemu
 static std::atomic<bool> s_actAccountUnloaded = false; // set by UnloadConsoleAccount until the next LoadConsoleAccount
 static std::atomic<uint8> s_actDefaultSlot = 1;
+static std::atomic<bool> s_actUserSelectionRequested = false; // next start shows the Wii U Menu's user selection
 
 // Mii images are kept next to account.dat. The console's file names and format for them are not known, so these
 // are Cemu's own: the image data exactly as passed to UpdateMii
@@ -196,7 +197,7 @@ void iosuAct_loadAccounts()
 	}
 	s_actNumAccounts = (uint8)counter;
 	s_actCurrentSlot = 1;
-	s_actAccountUnloaded = false;
+	s_actAccountUnloaded = s_actUserSelectionRequested.exchange(false);
 	s_actDefaultSlot = 1;
 
 	cemuLog_log(LogType::Force, "IOSU_ACT: using account {} in first slot", boost::nowide::narrow(first_acc.GetMiiName()));
@@ -741,6 +742,16 @@ namespace iosu
 			else
 				cemuLog_log(LogType::Force, "IOSU_ACT: LoadConsoleAccount: account {:08x} (slot {}, option {})", persistentId, s_actCurrentSlot.load(), loadOption);
 			return ACTResult_Ok;
+		}
+
+		// starts with no account loaded, so the Wii U Menu opens at its user selection screen ("Add a user")
+		void RequestUserSelectionAtStart()
+		{
+			cemuLog_log(LogType::Force, "IOSU_ACT: the next start shows the user selection");
+			if (_actAccountDataInitialized)
+				s_actAccountUnloaded = true;
+			else
+				s_actUserSelectionRequested = true;
 		}
 
 		bool IsAccountUnloaded()

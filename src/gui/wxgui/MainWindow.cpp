@@ -860,6 +860,8 @@ void MainWindow::OpenSettings()
 	frame.ShowModal();
 	const bool paths_modified = frame.ShouldReloadGamelist();
 	const bool mlc_modified = frame.MLCModified();
+	if (frame.GetLaunchAfterClose())
+		MainWindow::RequestLaunchGame(*frame.GetLaunchAfterClose(), wxLaunchGameEvent::INITIATED_BY::MENU);
 
 	if (paths_modified)
 		m_game_list->ReloadGameEntries();

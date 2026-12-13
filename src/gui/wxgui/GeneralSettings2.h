@@ -25,6 +25,8 @@ public:
 
 	[[nodiscard]] bool ShouldReloadGamelist() const  { return m_reload_gamelist; }
 	[[nodiscard]] bool MLCModified() const  { return m_mlc_modified; }
+	// a title to start once the dialog is closed (the Wii U Menu, to create a user there)
+	[[nodiscard]] const std::optional<fs::path>& GetLaunchAfterClose() const { return m_launch_after_close; }
 	void OnClose(wxCloseEvent& event);
 
 private:
@@ -34,6 +36,7 @@ private:
 
 	bool m_reload_gamelist = false;
 	bool m_mlc_modified = false;
+	std::optional<fs::path> m_launch_after_close;
 	bool m_game_launched;
 
 	bool m_has_account_change = false; // keep track of dirty state of accounts
