@@ -197,7 +197,7 @@ void iosuAct_loadAccounts()
 	}
 	s_actNumAccounts = (uint8)counter;
 	s_actCurrentSlot = 1;
-	s_actAccountUnloaded = s_actUserSelectionRequested.exchange(false);
+	s_actAccountUnloaded = false;
 	s_actDefaultSlot = 1;
 
 	cemuLog_log(LogType::Force, "IOSU_ACT: using account {} in first slot", boost::nowide::narrow(first_acc.GetMiiName()));
@@ -734,6 +734,11 @@ namespace iosu
 				persistentId = account->persistentId;
 			}
 			s_actAccountUnloaded = false;
+			if (s_actUserSelectionRequested.exchange(false))
+			{
+				s_actAccountUnloaded = true; // until the user picks an account (the next LoadConsoleAccount)
+				cemuLog_log(LogType::Force, "IOSU_ACT: LoadConsoleAccount(slot {}): reporting no account, so the user selection opens", slot);
+			}
 			if (slot != ACT_SLOT_CURRENT && slot != s_actCurrentSlot)
 			{
 				s_actCurrentSlot = slot; // games started afterwards run as this user (save data in /vol/save/<persistent ID>)
@@ -747,11 +752,10 @@ namespace iosu
 		// starts with no account loaded, so the Wii U Menu opens at its user selection screen ("Add a user")
 		void RequestUserSelectionAtStart()
 		{
+			// the menu needs a loaded account while it starts up. After its own startup LoadConsoleAccount it checks
+			// GetSlotNo again, and "none" there opens the user selection
 			cemuLog_log(LogType::Force, "IOSU_ACT: the next start shows the user selection");
-			if (_actAccountDataInitialized)
-				s_actAccountUnloaded = true;
-			else
-				s_actUserSelectionRequested = true;
+			s_actUserSelectionRequested = true;
 		}
 
 		bool IsAccountUnloaded()
