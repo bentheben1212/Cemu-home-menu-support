@@ -94,6 +94,8 @@ Auto uses the real library when the RPL and its resource file exist. Env vars `C
   `mlc01/cemu_deleted_users/<id>-<time>/` (a backup, by the user's choice). The Mii stays in Mii Maker. Refused for the
   last user and while a title is suspended. Later slots move down by one; the selected/default account falls back to
   slot 1, and deleting the signed-in user opens the menu's user selection.
+  Cemu's **Delete** offers "Use User Settings": starts User Settings for the selected account (slot 1, mode 2 as the
+  menu passes) through `sysapp::RequestUserSettingsAtStart`.
 - Cemu's account settings **Create** offers "Use the Wii U Menu": starts the menu, which opens its user selection
   after its own startup `LoadConsoleAccount` (`RequestUserSelectionAtStart`).
 

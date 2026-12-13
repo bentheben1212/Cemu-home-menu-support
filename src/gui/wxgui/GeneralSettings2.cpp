@@ -1604,6 +1604,33 @@ void GeneralSettings2::OnAccountDelete(wxCommandEvent& event)
 	const Account account = obj->GetAccount();
 	const uint32 persistentId = account.GetPersistentId();
 
+	// with User Settings installed, delete the user there like on a console (its own confirmation screens)
+	if (const uint64 userSettingsTitleId = sysapp::GetUserSettingsTitleId(); userSettingsTitleId != 0)
+	{
+		TitleInfo userSettingsInfo;
+		if (CafeTitleList::GetFirstByTitleId(userSettingsTitleId, userSettingsInfo))
+		{
+			const std::wstring ask_str = _("Delete the user {} in the Wii U's User Settings, like on a console?\n\n"
+				"Use User Settings: starts User Settings for this user. Choose \"Delete User\" there.\n"
+				"Delete in Cemu: deletes the user here.\n\n"
+				"Either way the user's data is moved to the folder cemu_deleted_users in your MLC folder.").ToStdWstring();
+			wxMessageDialog ask(this, fmt::format(fmt::runtime(ask_str), std::wstring{ account.GetMiiName() }),
+				_("Delete user"), wxYES_NO | wxCANCEL | wxYES_DEFAULT | wxICON_QUESTION);
+			ask.SetYesNoCancelLabels(_("Use User Settings"), _("Delete in Cemu"), _("Cancel"));
+			const int answer = ask.ShowModal();
+			if (answer == wxID_CANCEL)
+				return;
+			if (answer == wxID_YES)
+			{
+				// the selected account is what Cemu starts with (slot 1, signed in). Mode 2 is what the Wii U Menu passes
+				sysapp::RequestUserSettingsAtStart(1, 2);
+				m_launch_after_close = userSettingsInfo.GetPath();
+				Close();
+				return;
+			}
+		}
+	}
+
 	const AccountDelete::DataSummary summary = AccountDelete::GetDataSummary(persistentId);
 	const std::wstring format_str = _("Delete the user {} ({:08x})?\n\nThis removes the user, their Mii link and their save data in {} titles, like deleting a user on the console. The Mii stays in Mii Maker.").ToStdWstring();
 	const std::wstring msg = fmt::format(fmt::runtime(format_str), std::wstring{ account.GetMiiName() }, persistentId, summary.titlesWithSaveData.size());

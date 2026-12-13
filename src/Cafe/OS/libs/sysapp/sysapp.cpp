@@ -892,6 +892,30 @@ namespace sysapp
 		return s_miiStudioRequest.pending;
 	}
 
+	uint64 GetUserSettingsTitleId()
+	{
+		const uint64 preferred = _SYSGetSystemApplicationTitleId(3);
+		TitleInfo info;
+		if (CafeTitleList::GetFirstByTitleId(preferred, info))
+			return preferred;
+		for (uint64 titleId : { systemApplicationTitleId[3].t0, systemApplicationTitleId[3].t1, systemApplicationTitleId[3].t2 })
+		{
+			if (CafeTitleList::GetFirstByTitleId(titleId, info))
+				return titleId;
+		}
+		return 0;
+	}
+
+	void RequestUserSettingsAtStart(uint32 slot, uint32 mode)
+	{
+		s_accountRequest = {};
+		s_accountRequest.pending = true;
+		s_accountRequest.slotId = slot;
+		s_accountRequest.mode = mode;
+		s_callerAnchor = {};
+		cemuLog_log(LogType::Force, "User Settings will start for slot {}, mode {}", slot, mode);
+	}
+
 	uint64 GetWiiUMenuTitleId()
 	{
 		return _SYSFindWiiUMenuTitleId();
