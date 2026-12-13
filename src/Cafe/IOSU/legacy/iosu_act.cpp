@@ -36,6 +36,7 @@ struct
 struct actAccountData_t
 {
 	bool isValid;
+	bool isCommitted; // false for an account made by CreateConsoleAccount until CommitConsoleAccount saves it
 	// options
 	bool isNetworkAccount;
 	bool hasParseError; // set if any occurs while parsing account.dat
@@ -120,6 +121,7 @@ void FillAccountData(const Account& account, const bool online_enabled, int inde
 	cemu_assert_debug(index < IOSU_ACT_ACCOUNT_MAX_COUNT);
 	auto& data = _actAccountData[index];
 	data.isValid = true;
+	data.isCommitted = true;
 	// options
 	data.isNetworkAccount = account.IsValidOnlineAccount();
 	data.hasParseError = false;
@@ -695,6 +697,12 @@ namespace iosu
 		// the default account is the one Cemu starts with: the account selected in Cemu's settings
 		uint32 SetDefaultAccountSlot(uint8 slot)
 		{
+			if (slot == 0)
+			{
+				// sent by the menu right after adding a user. Slot 0 is no account; assumed to mean "no change"
+				cemuLog_log(LogType::Force, "IOSU_ACT: SetDefaultAccount(0): no account given, default stays slot {}", s_actDefaultSlot.load());
+				return ACTResult_Ok;
+			}
 			uint32 persistentId;
 			{
 				LockedAccount account(slot);
@@ -855,6 +863,7 @@ namespace iosu
 		uint32 UpdateMii(uint8 slot, const uint8* miiData, const uint16* name, std::array<std::vector<uint8>, 8>&& images)
 		{
 			uint32 persistentId;
+			bool isCommitted;
 			std::array<uint8, MII_FFL_STORAGE_SIZE> miiDataCopy;
 			memcpy(miiDataCopy.data(), miiData, MII_FFL_STORAGE_SIZE);
 			std::wstring nameW;
@@ -863,6 +872,7 @@ namespace iosu
 				if (!account)
 					return ACTResult_AccountDoesNotExist;
 				persistentId = account->persistentId;
+				isCommitted = account->isCommitted;
 				memcpy(&account->miiData, miiData, MII_FFL_STORAGE_SIZE);
 				if (name)
 				{
@@ -876,6 +886,12 @@ namespace iosu
 					if (!images[i].empty())
 						account->miiImages[i] = images[i];
 				}
+			}
+			if (!isCommitted)
+			{
+				// a new account that isn't saved yet: CommitConsoleAccount writes it together with the images
+				cemuLog_log(LogType::Force, "IOSU_ACT: UpdateMii: new account {:08x} (slot {}) Mii set, saved when it is committed", persistentId, slot);
+				return ACTResult_Ok;
 			}
 			std::error_code ec = Account::UpdateMii(persistentId, miiDataCopy, nameW);
 			if (ec)
@@ -891,6 +907,177 @@ namespace iosu
 					cemuLog_log(LogType::Force, "IOSU_ACT: UpdateMii: writing Mii image {} of account {:08x} failed", i, persistentId);
 			}
 			cemuLog_log(LogType::Force, "IOSU_ACT: UpdateMii: account {:08x} (slot {}) Mii updated, {} images saved", persistentId, slot, imageCount);
+			return ACTResult_Ok;
+		}
+
+		/* creating accounts (the Wii U Menu's "add a user"): CreateConsoleAccount adds an empty account in the next
+		   free slot, which exists only in memory. The menu then has its Mii made in Mii Maker (UpdateMii) and
+		   CommitConsoleAccount saves it to mlc01/usr/save/system/act/<persistent ID>/ like the console does */
+
+		uint32 CreateConsoleAccount(uint8& slotOut)
+		{
+			std::unique_lock _l(iosuAct.actMutex);
+			slotOut = 0;
+			// reuse a new account that was never committed (an earlier "add a user" was cancelled)
+			for (uint8 i = 0; i < s_actNumAccounts; i++)
+			{
+				auto& data = _actAccountData[i];
+				if (data.isValid && !data.isCommitted)
+				{
+					memset(&data.miiData, 0, sizeof(data.miiData));
+					memset(data.miiNickname, 0, sizeof(data.miiNickname));
+					for (auto& image : data.miiImages)
+						image.clear();
+					slotOut = i + 1;
+					cemuLog_log(LogType::Force, "IOSU_ACT: CreateConsoleAccount: reusing the uncommitted account {:08x} in slot {}", data.persistentId, slotOut);
+					return ACTResult_Ok;
+				}
+			}
+			if (s_actNumAccounts >= IOSU_ACT_ACCOUNT_MAX_COUNT)
+			{
+				cemuLog_log(LogType::Force, "IOSU_ACT: CreateConsoleAccount: all {} slots are in use", IOSU_ACT_ACCOUNT_MAX_COUNT);
+				return ACTResult_OutOfRange;
+			}
+			// a persistent ID no account (on disk or in memory) uses
+			uint32 persistentId = Account::GetNextPersistentId();
+			for (uint8 i = 0; i < s_actNumAccounts; i++)
+			{
+				if (_actAccountData[i].isValid && _actAccountData[i].persistentId >= persistentId)
+					persistentId = _actAccountData[i].persistentId + 1;
+			}
+			const actAccountData_t& defaults = _actAccountData[0]; // country and time zone like the default account
+			actAccountData_t& data = _actAccountData[s_actNumAccounts];
+			data.miiImages = {};
+			data.isValid = true;
+			data.isCommitted = false;
+			data.isNetworkAccount = false;
+			data.hasParseError = false;
+			memset(data.uuid, 0, sizeof(data.uuid)); // generated when it is saved
+			data.persistentId = persistentId;
+			data.transferableIdBase = 0;
+			data.simpleAddressId = 0;
+			data.principalId = 0;
+			memset(data.accountId, 0, sizeof(data.accountId));
+			memset(data.accountPasswordCache, 0, sizeof(data.accountPasswordCache));
+			data.countryIndex = defaults.countryIndex;
+			memcpy(data.country, defaults.country, sizeof(data.country));
+			memcpy(data.timeZoneId, defaults.timeZoneId, sizeof(data.timeZoneId));
+			data.utcOffset = defaults.utcOffset;
+			memset(&data.miiData, 0, sizeof(data.miiData));
+			memset(data.miiNickname, 0, sizeof(data.miiNickname));
+			data.birthYear = 0;
+			data.birthMonth = 0;
+			data.birthDay = 0;
+			data.gender = 0;
+			data.passwordCacheEnabled = false;
+			data.lastAuthenticationResult = 0;
+			data.serverAccountDeleted = false;
+			data.nnasType = 0;
+			data.nfsType = 0;
+			data.nfsNo = 1;
+			s_actNumAccounts = s_actNumAccounts + 1;
+			slotOut = s_actNumAccounts;
+			cemuLog_log(LogType::Force, "IOSU_ACT: CreateConsoleAccount: new account {:08x} in slot {} (not saved until committed)", persistentId, slotOut);
+			return ACTResult_Ok;
+		}
+
+		bool IsCommitted(uint8 slot)
+		{
+			LockedAccount account(slot);
+			return account && account->isCommitted;
+		}
+
+		uint32 CommitConsoleAccount(uint8 slot)
+		{
+			actAccountData_t snapshot;
+			{
+				LockedAccount account(slot);
+				if (!account)
+					return ACTResult_AccountDoesNotExist;
+				if (account->isCommitted)
+				{
+					cemuLog_log(LogType::Force, "IOSU_ACT: CommitConsoleAccount(slot {}): account {:08x} is already saved", slot, account->persistentId);
+					return ACTResult_Ok;
+				}
+				snapshot = *account;
+			}
+			std::wstring name;
+			for (sint32 i = 0; i < ACT_NICKNAME_LENGTH && (uint16)snapshot.miiNickname[i] != 0; i++)
+				name.push_back((wchar_t)(uint16)snapshot.miiNickname[i]);
+			if (name.empty())
+				name = L"User";
+			try
+			{
+				Account newAccount(snapshot.persistentId, name);
+				std::array<uint8, 96> miiData;
+				memcpy(miiData.data(), &snapshot.miiData, miiData.size());
+				const bool hasMii = miiData != std::array<uint8, 96>{};
+				if (!hasMii)
+					cemuLog_log(LogType::Force, "IOSU_ACT: CommitConsoleAccount: no Mii was set, using a placeholder Mii");
+				newAccount.SetBirthYear(snapshot.birthYear);
+				newAccount.SetBirthMonth(snapshot.birthMonth);
+				newAccount.SetBirthDay(snapshot.birthDay);
+				newAccount.SetGender(snapshot.gender);
+				newAccount.SetCountry(snapshot.countryIndex);
+				newAccount.SetTimeZoneId(std::string_view(snapshot.timeZoneId, strnlen(snapshot.timeZoneId, sizeof(snapshot.timeZoneId))));
+				newAccount.SetUtcOffset(snapshot.utcOffset * 1'000'000);
+				if (std::error_code ec = newAccount.Save())
+				{
+					cemuLog_log(LogType::Force, "IOSU_ACT: CommitConsoleAccount: saving account {:08x} failed: {}", snapshot.persistentId, ec.message());
+					return BUILD_NN_RESULT(NN_RESULT_LEVEL_STATUS, NN_RESULT_MODULE_NN_ACT, NN_ACT_RESULT_ACCOUNT_DOES_NOT_EXIST);
+				}
+				if (hasMii)
+				{
+					if (std::error_code ec = Account::UpdateMii(snapshot.persistentId, miiData, name))
+						cemuLog_log(LogType::Force, "IOSU_ACT: CommitConsoleAccount: saving the Mii of account {:08x} failed: {}", snapshot.persistentId, ec.message());
+				}
+				uint32 imageCount = 0;
+				for (uint32 i = 0; i < snapshot.miiImages.size(); i++)
+				{
+					if (!snapshot.miiImages[i].empty() && _WriteFileAtomic(_GetMiiImagePath(snapshot.persistentId, i), snapshot.miiImages[i]))
+						imageCount++;
+				}
+				Account::RefreshAccounts(); // adds it to Cemu's account list and updates persisid.dat
+				{
+					LockedAccount account(slot);
+					if (account)
+					{
+						account->isCommitted = true;
+						std::copy(newAccount.GetUuid().cbegin(), newAccount.GetUuid().cend(), account->uuid);
+						account->transferableIdBase = newAccount.GetTransferableIdBase();
+						if (!hasMii)
+							memcpy(&account->miiData, newAccount.GetMiiData().data(), MII_FFL_STORAGE_SIZE);
+					}
+				}
+				cemuLog_log(LogType::Force, "IOSU_ACT: CommitConsoleAccount: saved new account {:08x} (slot {}), birthday {}-{}-{}, gender {}, {} Mii images",
+					snapshot.persistentId, slot, snapshot.birthYear, snapshot.birthMonth, snapshot.birthDay, snapshot.gender, imageCount);
+				return ACTResult_Ok;
+			}
+			catch (const std::exception& ex)
+			{
+				cemuLog_log(LogType::Force, "IOSU_ACT: CommitConsoleAccount: creating account {:08x} failed: {}", snapshot.persistentId, ex.what());
+				return BUILD_NN_RESULT(NN_RESULT_LEVEL_STATUS, NN_RESULT_MODULE_NN_ACT, NN_ACT_RESULT_ACCOUNT_DOES_NOT_EXIST);
+			}
+		}
+
+		// setters the menu may use for a new account's profile; saved on commit (or right away for saved accounts)
+		uint32 SetBirthday(uint8 slot, uint16 year, uint8 month, uint8 day)
+		{
+			LockedAccount account(slot);
+			if (!account)
+				return ACTResult_AccountDoesNotExist;
+			account->birthYear = year;
+			account->birthMonth = month;
+			account->birthDay = day;
+			return ACTResult_Ok;
+		}
+
+		uint32 SetGender(uint8 slot, uint8 gender)
+		{
+			LockedAccount account(slot);
+			if (!account)
+				return ACTResult_AccountDoesNotExist;
+			account->gender = gender;
 			return ACTResult_Ok;
 		}
 

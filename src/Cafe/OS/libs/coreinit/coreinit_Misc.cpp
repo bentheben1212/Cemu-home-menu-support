@@ -793,7 +793,9 @@ namespace coreinit
 		// the Wii U Menu restarting after another title: log what it reads at startup (which user it loads)
 		if ((titleId >> 32) == 0x00050010 && ((uint32)titleId & 0xFFFF00FF) == 0x10040000 && currentTitleId != titleId)
 			::PPCInterpreter_startHLETraceLogged("Wii U Menu restart", 6000, 2500);
-		if (!_IsAppletTitle(currentTitleId))
+		if (titleId == s_callerTitleId && titleId != 0 && !_IsAppletTitle(titleId))
+			s_mainAppTitleId = titleId; // returning to the caller (e.g. Mii Maker back to the Wii U Menu): it is the main app again
+		else if (!_IsAppletTitle(currentTitleId))
 			s_mainAppTitleId = currentTitleId; // leaving a main app: it becomes the caller of whatever we launch
 		s_callerTitleId = currentTitleId;
 		s_startedViaTitleSwitch = true;

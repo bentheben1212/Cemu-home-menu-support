@@ -176,11 +176,14 @@ namespace act
 }
 
 
+// adds an empty, unsaved account in the next free slot (the Wii U Menu's "add a user"). The menu then loads the
+// last slot (GetNumOfAccounts) and has its Mii made before CommitConsoleAccount saves it
 void nnActExport_CreateConsoleAccount(PPCInterpreter_t* hCPU)
 {
-	cemuLog_logDebug(LogType::Force, "CreateConsoleAccount(...)");
-	//numAccounts++;
-	osLib_returnFromFunction(hCPU, 0);
+	uint8 slot = 0;
+	uint32 r = iosu::act::CreateConsoleAccount(slot);
+	cemuLog_log(LogType::Force, "nn_act.CreateConsoleAccount() -> 0x{:08x} (slot {})", r, slot);
+	osLib_returnFromFunction(hCPU, r);
 }
 
 void nnActExport_GetNumOfAccounts(PPCInterpreter_t* hCPU)
@@ -766,11 +769,10 @@ namespace nn::act
 		return iosu::act::IsServerAccountDeleted(slot);
 	}
 
-	// accounts Cemu knows about always exist on disk, so they count as committed
+	// accounts loaded from disk are committed, a new one from CreateConsoleAccount only after CommitConsoleAccount
 	bool IsCommittedEx(uint8 slot)
 	{
-		uint32 persistentId = 0;
-		bool committed = iosu::act::GetPersistentId(slot, &persistentId) && persistentId != 0;
+		bool committed = iosu::act::IsCommitted(slot);
 		_LogAccountCall(fmt::format("IsCommittedEx({}) -> {}", slot, committed));
 		return committed;
 	}
@@ -782,6 +784,13 @@ namespace nn::act
 			return 0xC0712F00; // invalid value
 		*hashOut = 0x00C3A4D5E6F70819ULL;
 		return 0;
+	}
+
+	uint32 CommitConsoleAccount(uint8 slot)
+	{
+		uint32 r = iosu::act::CommitConsoleAccount(slot);
+		cemuLog_log(LogType::Force, "nn_act.CommitConsoleAccount({}) -> 0x{:08x}", slot, r);
+		return r;
 	}
 
 	uint32 SetDefaultAccount(uint8 slot)
@@ -905,6 +914,7 @@ namespace nn::act
 
 			osLib_addFunction("nn_act", "GetDefaultAccount__Q2_2nn3actFv", nnActExport_GetDefaultAccount);
 			cafeExportRegisterFunc(SetDefaultAccount, "nn_act", "SetDefaultAccount__Q2_2nn3actFUc", LogType::Placeholder);
+			cafeExportRegisterFunc(CommitConsoleAccount, "nn_act", "CommitConsoleAccount__Q2_2nn3actFUc", LogType::Placeholder);
 			cafeExportRegisterFunc(LoadConsoleAccount, "nn_act", "LoadConsoleAccount__Q2_2nn3actFUc13ACTLoadOptionPCcb", LogType::Placeholder);
 			cafeExportRegisterFunc(UnloadConsoleAccount, "nn_act", "UnloadConsoleAccount__Q2_2nn3actFv", LogType::Placeholder);
 			cafeExportRegisterFunc(IsPasswordCacheEnabledEx, "nn_act", "IsPasswordCacheEnabledEx__Q2_2nn3actFUc", LogType::Placeholder);
