@@ -93,7 +93,7 @@ static_assert(sizeof(eshopArguments_t) == 0x18);
 
 void appendDataToBuffer(uint32 currentCopyDataSize, char* str, sint32 size)
 {
-	cemu_assert_unimplemented();
+	coreinit::__OSAppendCopyData((uint8*)str, size);
 }
 
 sint32 _serializeArgsToBuffer(uint32 currentCopyDataSize, const char* argName, char* str, sint32 size, void (*appendFunc)(uint32 currentCopyDataSize, char* str, sint32 size))
@@ -361,6 +361,50 @@ static struct
 }s_callerAnchor;
 
 void PPCInterpreter_startHLETraceLogged(std::string_view reason, uint32 durationMs, sint32 maxLines);
+
+// fills the anchor and result a launched title returned to the current one (see s_callerAnchor). Returns false if none
+static bool _FillReturnedStandardArgs(sysDeserializeStandardArguments_t* argsOut, const char* funcName)
+{
+	if (!s_callerAnchor.returned || CafeSystem::GetForegroundTitleId() != s_callerAnchor.callerTitleId)
+		return false;
+	auto now = std::chrono::steady_clock::now();
+	if (s_callerAnchor.delivered && now - s_callerAnchor.firstDelivery > std::chrono::seconds(30))
+	{
+		s_callerAnchor = {}; // consumed by this run of the caller
+		return false;
+	}
+	if (!s_callerAnchor.delivered)
+	{
+		// in the caller's system heap, which lives as long as the title
+		s_callerAnchor.anchorBuffer = nullptr;
+		if (!s_callerAnchor.anchor.empty())
+		{
+			uint8* buf = (uint8*)coreinit::OSAllocFromSystem((uint32)s_callerAnchor.anchor.size(), 0x40);
+			if (buf)
+				memcpy(buf, s_callerAnchor.anchor.data(), s_callerAnchor.anchor.size());
+			s_callerAnchor.anchorBuffer = buf;
+		}
+		uint8* res = (uint8*)coreinit::OSAllocFromSystem(4, 0x40);
+		if (res)
+			*(uint32be*)res = s_hasStandardResult ? s_standardResult : 0;
+		s_callerAnchor.resultBuffer = res;
+		s_callerAnchor.delivered = true;
+		s_callerAnchor.firstDelivery = now;
+		cemuLog_log(LogType::Force, "{}: returning the anchor (0x{:x} bytes) and result 0x{:08x} to {:016x} (LR 0x{:08x})", funcName, s_callerAnchor.anchor.size(), s_hasStandardResult ? s_standardResult : 0, s_callerAnchor.callerTitleId, PPCInterpreter_getCurrentInstance()->spr.LR);
+		::PPCInterpreter_startHLETraceLogged("caller got its anchor back", 60000, 3000);
+	}
+	if (s_callerAnchor.anchorBuffer)
+	{
+		argsOut->sysAnchor = s_callerAnchor.anchorBuffer;
+		argsOut->sysAnchorSize = (uint32)s_callerAnchor.anchor.size();
+	}
+	if (s_callerAnchor.resultBuffer)
+	{
+		argsOut->sysResult = s_callerAnchor.resultBuffer;
+		argsOut->sysResultSize = 4;
+	}
+	return true;
+}
 
 sint32 _SYSGetMiiStudioArgs(sysMiiStudioArguments2_t* miiStudioArgs)
 {
@@ -698,8 +742,18 @@ uint32 _SYSGetLauncherArgs(void* argsOut)
 		// new format
 		SysLauncherArgs28* launcherArgs28 = (SysLauncherArgs28*)argsOut;
 		memset(launcherArgs28, 0, sizeof(SysLauncherArgs28));
+		// the Wii U Menu reads the anchor and result a title returned to it from here
+		_FillReturnedStandardArgs((sysDeserializeStandardArguments_t*)launcherArgs28, "_SYSGetLauncherArgs");
+		// and the account to load: when it restarts after another title, the user that was active stays active
+		uint64 callerTitleId = coreinit::__OSGetCallerTitleId();
+		if (callerTitleId != 0 && callerTitleId != CafeSystem::GetForegroundTitleId())
+		{
+			launcherArgs28->caller_id = callerTitleId;
+			launcherArgs28->slot_id = iosu::act::getCurrentAccountSlot();
+		}
+		cemuLog_log(LogType::Force, "_SYSGetLauncherArgs: caller {:016x}, slot {} (LR 0x{:08x})", (uint64)launcherArgs28->caller_id, (uint32)launcherArgs28->slot_id, PPCInterpreter_getCurrentInstance()->spr.LR);
 	}
-	return 0; // return argument is todo
+	return 0;
 }
 
 struct SysAccountArgs18
@@ -941,44 +995,7 @@ namespace sysapp
 		if (!argsOut)
 			return 0;
 		memset(argsOut, 0, sizeof(sysDeserializeStandardArguments_t));
-		if (!s_callerAnchor.returned || CafeSystem::GetForegroundTitleId() != s_callerAnchor.callerTitleId)
-			return 0;
-		auto now = std::chrono::steady_clock::now();
-		if (s_callerAnchor.delivered && now - s_callerAnchor.firstDelivery > std::chrono::seconds(30))
-		{
-			s_callerAnchor = {}; // consumed by this run of the caller
-			return 0;
-		}
-		if (!s_callerAnchor.delivered)
-		{
-			// in the caller's system heap, which lives as long as the title
-			s_callerAnchor.anchorBuffer = nullptr;
-			if (!s_callerAnchor.anchor.empty())
-			{
-				uint8* buf = (uint8*)coreinit::OSAllocFromSystem((uint32)s_callerAnchor.anchor.size(), 0x40);
-				if (buf)
-					memcpy(buf, s_callerAnchor.anchor.data(), s_callerAnchor.anchor.size());
-				s_callerAnchor.anchorBuffer = buf;
-			}
-			uint8* res = (uint8*)coreinit::OSAllocFromSystem(4, 0x40);
-			if (res)
-				*(uint32be*)res = s_hasStandardResult ? s_standardResult : 0;
-			s_callerAnchor.resultBuffer = res;
-			s_callerAnchor.delivered = true;
-			s_callerAnchor.firstDelivery = now;
-			cemuLog_log(LogType::Force, "SYSGetStandardArgs: returning the anchor (0x{:x} bytes) and result 0x{:08x} to {:016x} (LR 0x{:08x})", s_callerAnchor.anchor.size(), s_hasStandardResult ? s_standardResult : 0, s_callerAnchor.callerTitleId, PPCInterpreter_getCurrentInstance()->spr.LR);
-			::PPCInterpreter_startHLETraceLogged("caller got its anchor back", 60000, 3000);
-		}
-		if (s_callerAnchor.anchorBuffer)
-		{
-			argsOut->sysAnchor = s_callerAnchor.anchorBuffer;
-			argsOut->sysAnchorSize = (uint32)s_callerAnchor.anchor.size();
-		}
-		if (s_callerAnchor.resultBuffer)
-		{
-			argsOut->sysResult = s_callerAnchor.resultBuffer;
-			argsOut->sysResultSize = 4;
-		}
+		_FillReturnedStandardArgs(argsOut, "SYSGetStandardArgs");
 		return 0;
 	}
 

@@ -12,6 +12,9 @@ static std::atomic<sint32> s_hleTraceLinesLeft{0};
 static std::mutex s_hleTraceMutex;
 static std::unordered_map<std::string, uint32> s_hleTraceNameCount;
 static std::string s_hleTableNames[0x4000];
+// account management calls (nn_act, sysapp) are always logged, a limited number of times per function
+static uint8 s_hleAccountLog[0x4000]{};
+static std::atomic<uint32> s_hleAccountLogCount[0x4000]{};
 
 // Logging the trace ("HLE trace:" lines) is off by default since it makes logs very long. Set the environment
 // variable CEMU_HLE_TRACE=1 to enable it. The trace windows still open without it, so OSPanic can list the last
@@ -321,6 +324,13 @@ void PPCInterpreter_callHLE(PPCInterpreter_t* hCPU, HLEIDX funcIndex)
 	}
 	if (s_hleTraceDeadline.load(std::memory_order_relaxed) == 0) [[likely]]
 	{
+		if (s_hleAccountLog[funcIndex] && s_hleAccountLogCount[funcIndex].fetch_add(1, std::memory_order_relaxed) < 150) [[unlikely]]
+		{
+			uint32 r3 = hCPU->gpr[3], r4 = hCPU->gpr[4], r5 = hCPU->gpr[5], r6 = hCPU->gpr[6], lr = hCPU->spr.LR;
+			hleCall(hCPU);
+			cemuLog_log(LogType::Force, "ACT call: {} (r3 0x{:08x} r4 0x{:08x} r5 0x{:08x} r6 0x{:08x}) LR 0x{:08x} -> 0x{:08x}", s_hleTableNames[funcIndex], r3, r4, r5, r6, lr, hCPU->gpr[3]);
+			return;
+		}
 		hleCall(hCPU);
 		return;
 	}
@@ -421,6 +431,7 @@ HLEIDX PPCInterpreter_registerHLECall(HLECALL hleCall, std::string hleName)
 	cemu_assert(s_ppcHleTableWriteIndex < HLE_TABLE_CAPACITY);
 	s_ppcHleTable[s_ppcHleTableWriteIndex] = hleCall;
 	s_hleTableNames[s_ppcHleTableWriteIndex] = hleName;
+	s_hleAccountLog[s_ppcHleTableWriteIndex] = ((hleName.starts_with("nn_act.") && hleName.find("GetMiiImage") == std::string::npos) || hleName.starts_with("sysapp.")) ? 1 : 0;
 	HLEIDX funcIndex = s_ppcHleTableWriteIndex;
 	s_ppcHleTableWriteIndex++;
 	return funcIndex;
