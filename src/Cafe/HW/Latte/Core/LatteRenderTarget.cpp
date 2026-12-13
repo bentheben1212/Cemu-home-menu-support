@@ -13,6 +13,7 @@
 #include "Cafe/GraphicPack/GraphicPack2.h"
 #include "HW/Latte/Renderer/RendererCore.h"
 #include "config/ActiveSettings.h"
+#include "Cafe/CafeSystem.h"
 #include "WindowSystem.h"
 #include "Cafe/OS/libs/erreula/erreula.h"
 #include "input/InputManager.h"
@@ -1003,6 +1004,14 @@ void LatteRenderTarget_itHLECopyColorBufferToScanBuffer(MPTR colorBufferPtr, uin
 {
 	cemu_assert_debug(colorBufferSliceIndex == 0); // todo - support for non-zero slice
 	LatteTextureView* texView = LatteTC_GetTextureSliceViewOrTryCreate(colorBufferPtr, MPTR_NULL, (Latte::E_GX2SURFFMT)colorBufferFormat, colorBufferTilemode, colorBufferWidth, colorBufferHeight, 1, colorBufferPitch, colorBufferSwizzle, 0, 0, true);
+	// log the first frame each title sends to the screen (black screen diagnostics, e.g. Launch Cafe OS)
+	static uint64 s_firstFrameLoggedTitleId = 0;
+	const uint64 currentTitleId = CafeSystem::IsTitleRunning() ? CafeSystem::GetForegroundTitleId() : 0;
+	if (currentTitleId != s_firstFrameLoggedTitleId)
+	{
+		s_firstFrameLoggedTitleId = currentTitleId;
+		cemuLog_log(LogType::Force, "Latte: first scan buffer copy of {:016x}: 0x{:08x} {}x{} format 0x{:x} target {}{}", currentTitleId, colorBufferPtr, colorBufferWidth, colorBufferHeight, colorBufferFormat, renderTarget, texView ? "" : " (no texture view, not shown)");
+	}
 	if (!texView)
 	{
 		return;

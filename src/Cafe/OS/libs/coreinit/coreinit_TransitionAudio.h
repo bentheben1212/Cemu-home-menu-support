@@ -9,6 +9,7 @@ namespace coreinit
 	void InitializeTransitionAudio(); // registers the exports
 	void TransitionAudio_ResetForTitle(); // per title start: the buffer lived in the previous title's system heap
 	void TransitionAudio_OnTitleLaunch(uint64 titleId); // a title switch was requested: start playing the buffer, if filled
+	void TransitionAudio_PlayBufferAsRawPCM(uint64 titleId); // root's boot sound: the buffer holds PCM without a header, played once
 	void TransitionAudio_OnAXInit(); // the new title started its audio: fade out
 	bool TransitionAudio_IsPlaying();
 }

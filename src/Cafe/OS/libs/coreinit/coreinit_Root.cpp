@@ -58,6 +58,16 @@ namespace coreinit
 		return true;
 	}
 
+	bool __OSRootStartMasterTitle(const char* source)
+	{
+		if (!__OSIsRootProcess())
+			return false;
+		uint64 titleId = CafeBoot::GetBootDefaultTitle();
+		cemuLog_log(LogType::Force, "root: {}: root hands over the foreground, starting the master title {:016x}", source, titleId);
+		__LaunchByTitleId(titleId, 0, nullptr); // suspends this thread and switches title
+		return true;
+	}
+
 	// OSLaunchTitlel(uint64 titleId, uint32 argc, ...): varargs are argc strings
 	static void export_OSLaunchTitlel(PPCInterpreter_t* hCPU)
 	{
@@ -116,7 +126,8 @@ namespace coreinit
 	{
 		static std::atomic<uint32> s_count;
 		_LogRootCall("snd_core", "AXStartTransitionAudio", hCPU, s_count);
-		TransitionAudio_OnTitleLaunch(CafeSystem::GetForegroundTitleId()); // plays the transition audio buffer, if filled
+		// root fills the buffer with its boot sound: plain 48 kHz 16-bit stereo PCM without the btsnd header, played once
+		TransitionAudio_PlayBufferAsRawPCM(CafeSystem::GetForegroundTitleId());
 		osLib_returnFromFunction(hCPU, 0);
 	}
 

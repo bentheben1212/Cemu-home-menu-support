@@ -53,11 +53,15 @@ current title and starts the next, like the console's launcher.
 - Real sequence: IOSU MCP reads `sys/config/system.xml` (`default_os_id`, `default_title_id`; on the console's SLC), the
   kernel starts `root.rpx` (OS title `00050010-1000400A`, no cos.xml) as the first process. root draws the boot splash,
   plays the boot sound as transition audio, then starts the master title (Wii U Menu) with `OSLaunchTitlel` and stays
-  resident (restarts it after a crash, standby, shutdown, reboot). Splash and sound: `splash.z`/`sound.z` in
-  `0005001b-10057000`; root reads no files, they come through the kernel (probably shared data, `__OSRootLoadShared`).
+  resident (restarts it after a crash, standby, shutdown, reboot). Splash and sound: `splash.z` (44-byte header +
+  1280x720 RGBA) and `sound.z` (headerless 48 kHz 16-bit stereo PCM, 10.3 s) in `0005001b-10057000`; root.rpx (1.7 MB)
+  seems to carry its own copies and inflates them itself. It fills the transition audio buffer and starts it
+  (`AXStartTransitionAudio`), then hands over with `OSSendAppSwitchRequest` and waits for the release message.
+  `__OSRootLoadShared(1, ...)` is about the shared fonts (root writes their CRCs to `cos.font0..3`).
 - Eco mode runs ecop, `00050010-10066000` (`eco_process.rpx`), instead of the Wii U Menu.
 - Cemu: boot survey (`boot:` lines), then runs an extracted `root.rpx` standalone as title `000500101000400A`.
-  root's `OSLaunchTitlel` is a normal title switch; the master title becomes the main app with no caller. Root's other
+  root's `OSSendAppSwitchRequest` (hand-over) and `OSLaunchTitlel` start the master title through a normal title
+  switch; the master title becomes the main app with no caller. Root's boot sound plays once, to the end. Root's other
   kernel calls are logged stubs (`root:` lines, first 16 calls each). Fallback to the default title on OSPanic,
   `OSSendFatalError` or no title after 10 s (watchdog); an HLE trace runs for root's first 10 s. No extracted
   root.rpx: the default title starts directly.

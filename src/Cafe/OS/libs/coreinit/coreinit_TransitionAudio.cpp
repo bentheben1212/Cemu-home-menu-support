@@ -27,6 +27,7 @@ namespace coreinit
 	{
 		std::vector<sint16> samples; // interleaved stereo, host byte order
 		size_t loopFrame{0};
+		bool loop{true}; // false: play once, then end
 		std::atomic_bool fadeOutRequested{false};
 		std::atomic_bool stopRequested{false};
 		std::atomic_bool finished{false};
@@ -67,7 +68,8 @@ namespace coreinit
 		uint64 playedFrames = 0;
 		uint64 fadeOutFrame = 0;
 		bool fading = false;
-		while (!playback->stopRequested)
+		bool endReached = false;
+		while (!playback->stopRequested && !endReached)
 		{
 			while (device->NeedAdditionalBlocks())
 			{
@@ -76,7 +78,16 @@ namespace coreinit
 				for (sint32 i = 0; i < framesPerBlock; i++)
 				{
 					if (readFrame >= frameCount)
+					{
+						if (!playback->loop)
+						{
+							block[i * 2 + 0] = 0;
+							block[i * 2 + 1] = 0;
+							endReached = true;
+							continue;
+						}
 						readFrame = playback->loopFrame; // boot sounds loop from their loop point until the title takes over
+					}
 					float volume = 1.0f;
 					if (fading)
 					{
@@ -89,7 +100,7 @@ namespace coreinit
 				}
 				playedFrames += framesPerBlock;
 				device->FeedBlock(block.data());
-				if (fading && fadeOutFrame >= fadeOutFrames)
+				if ((fading && fadeOutFrame >= fadeOutFrames) || endReached)
 					break;
 			}
 			if (fading && fadeOutFrame >= fadeOutFrames)
@@ -138,6 +149,29 @@ namespace coreinit
 		return true;
 	}
 
+	void TransitionAudio_PlayBufferAsRawPCM(uint64 titleId)
+	{
+		if (s_audioSize == 0 || !s_buffer)
+			return;
+		uint32 size = std::min(s_audioSize, s_bufferCapacity);
+		s_audioSize = 0;
+		size_t frameCount = size / 4;
+		if (frameCount == 0)
+			return;
+		cemuLog_log(LogType::Force, "Transition audio: playing {:.2f} s boot sound (raw PCM, once) for {:016x}", (double)frameCount / 48000.0, titleId);
+		auto playback = std::make_shared<TransitionAudioPlayback>();
+		playback->loop = false;
+		playback->samples.resize(frameCount * 2);
+		const uint16be* pcm = (const uint16be*)s_buffer.GetPtr();
+		for (size_t i = 0; i < frameCount * 2; i++)
+			playback->samples[i] = (sint16)(uint16)pcm[i];
+		std::unique_lock _l(s_playbackMutex);
+		if (s_playback)
+			s_playback->stopRequested = true;
+		s_playback = playback;
+		std::thread(_PlaybackThread, playback).detach();
+	}
+
 	bool TransitionAudio_IsPlaying()
 	{
 		std::unique_lock _l(s_playbackMutex);
@@ -147,7 +181,8 @@ namespace coreinit
 	void TransitionAudio_OnAXInit()
 	{
 		std::unique_lock _l(s_playbackMutex);
-		if (s_playback && !s_playback->finished && !s_playback->fadeOutRequested)
+		// root's boot sound (played once) keeps playing while the Wii U Menu loads, like on the console
+		if (s_playback && !s_playback->finished && !s_playback->fadeOutRequested && s_playback->loop)
 		{
 			cemuLog_log(LogType::Force, "Transition audio: the title started its audio, fading out");
 			s_playback->fadeOutRequested = true;

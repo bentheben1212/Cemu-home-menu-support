@@ -12,6 +12,7 @@
 #include "Cafe/OS/libs/coreinit/coreinit_OSScreen.h"
 #include "Cafe/CafeSystem.h"
 #include "Cafe/CafeBoot.h"
+#include "Cafe/OS/libs/coreinit/coreinit_Root.h"
 #include "Cafe/TitleList/TitleId.h"
 #include "Cafe/Filesystem/fsc.h"
 #include "config/LaunchSettings.h"
@@ -579,10 +580,12 @@ namespace coreinit
 	{
 		std::unique_lock _l(sCafeConsoleMutex);
 		CafeLogBuffer& logBuffer = getLogBuffer(cafeLogType);
+		// the root process (Launch Cafe OS): its console output always goes to log.txt, it shows root's boot steps
+		const bool forceLog = CafeSystem::GetForegroundTitleId() == CafeBoot::OS_TITLE_ID;
 		// once a line is full or \n is written it will be posted to log
-		auto flushLine = [](CafeLogBuffer& cafeLogBuffer, std::string_view cafeLogName) -> void
+		auto flushLine = [forceLog](CafeLogBuffer& cafeLogBuffer, std::string_view cafeLogName) -> void
 		{
-			cemuLog_log(LogType::CoreinitLogging, "[{0}] {1}", cafeLogName, std::basic_string_view(cafeLogBuffer.lineBuffer.data(), cafeLogBuffer.lineLength));
+			cemuLog_log(forceLog ? LogType::Force : LogType::CoreinitLogging, "[{0}] {1}", cafeLogName, std::basic_string_view(cafeLogBuffer.lineBuffer.data(), cafeLogBuffer.lineLength));
 			s_recentConsoleLines.emplace_back(cafeLogBuffer.lineBuffer.data(), cafeLogBuffer.lineLength);
 			if (s_recentConsoleLines.size() > RECENT_CONSOLE_LINES)
 				s_recentConsoleLines.pop_front();
@@ -1155,6 +1158,10 @@ namespace coreinit
 	uint32 OSSendAppSwitchRequest(uint32 rampid, void* args, uint32 argsSize)
 	{
 		cemuLog_log(LogType::Force, "OSSendAppSwitchRequest(rampid {}, args 0x{:08x}, size 0x{:x}) (LR 0x{:08x})", rampid, MEMPTR<void>(args).GetMPTR(), argsSize, PPCInterpreter_getCurrentInstance()->spr.LR);
+		// root hands the foreground over after its boot steps (splash, boot sound) and waits for the release. Cemu
+		// runs one process at a time: start the master title now
+		if (__OSRootStartMasterTitle("OSSendAppSwitchRequest"))
+			return 0;
 		HomeMenuState state = s_homeMenuState;
 		if (state == HomeMenuState::Starting)
 		{
