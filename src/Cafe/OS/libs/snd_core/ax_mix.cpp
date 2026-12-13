@@ -603,7 +603,7 @@ namespace snd_core
 	}
 
 	// a playing voice whose sample data isn't in guest memory (e.g. a sound whose data failed to load, at address 0)
-	// would crash the mixer. Such a voice is played as silence
+	// would crash the mixer. Such a voice is stopped
 	static bool _AXVoiceHasValidSampleData(AXVPBInternal_t* internalShadowCopy, uint16 format)
 	{
 		if (!internalShadowCopy->playbackState)
@@ -618,7 +618,7 @@ namespace snd_core
 			return true;
 		static std::atomic<uint32> s_logCount = 0;
 		if (s_logCount.fetch_add(1) < 16)
-			cemuLog_log(LogType::Force, "AX: voice {} plays from invalid memory (format {}, current 0x{:08x}, loop 0x{:08x}, end 0x{:08x}), muted",
+			cemuLog_log(LogType::Force, "AX: voice {} plays from invalid memory (format {}, current 0x{:08x}, loop 0x{:08x}, end 0x{:08x}), stopped",
 				(uint16)internalShadowCopy->index, format, cur, loop, end);
 		return false;
 	}
@@ -629,6 +629,9 @@ namespace snd_core
 		uint16 format = _swapEndianU16(internalShadowCopy->internalOffsets.format);
 		if (!_AXVoiceHasValidSampleData(internalShadowCopy, format))
 		{
+			// stop it as if it reached its end, so the title sees the voice finish and frees it. A voice that stays
+			// "playing" forever stalled the Wii U Menu's sound after adding a user
+			internalShadowCopy->playbackState = 0;
 			for (sint32 i = 0; i < sampleCount; i++)
 				output[i] = 0.0f;
 			return;
