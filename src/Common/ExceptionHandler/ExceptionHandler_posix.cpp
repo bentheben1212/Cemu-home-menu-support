@@ -112,6 +112,38 @@ void handlerDumpingSignal(int sig, siginfo_t *info, void *context)
 		else
 			CrashLog_WriteLine(fmt::format("Fault address: {} (outside guest memory)", info->si_addr));
 	}
+#if defined(ARCH_X86_64) && BOOST_OS_LINUX > 0
+	{
+		// crash in recompiled PPC code: name the PPC function and dump it, so the faulting load can be found
+		extern bool PPCRecompiler_FindFunctionByHostAddress(uintptr_t hostAddr, uint32& ppcAddressOut, uint32& ppcSizeOut, uintptr_t& hostStartOut);
+		ucontext_t* ucx = (ucontext_t*)context;
+		uintptr_t rip = (uintptr_t)ucx->uc_mcontext.gregs[REG_RIP];
+		uint32 ppcAddr = 0, ppcSize = 0;
+		uintptr_t hostStart = 0;
+		if (memory_base && PPCRecompiler_FindFunctionByHostAddress(rip, ppcAddr, ppcSize, hostStart))
+		{
+			CrashLog_WriteLine(fmt::format("Crash in recompiled PPC code: function 0x{:08x} (size 0x{:x}), host offset +0x{:x}", ppcAddr, ppcSize, rip - hostStart));
+			const greg_t* g = ucx->uc_mcontext.gregs;
+			CrashLog_WriteLine(fmt::format("Host registers: rax {:x} rbx {:x} rcx {:x} rdx {:x} rsi {:x} rdi {:x} rbp {:x} rsp {:x}", (uint64)g[REG_RAX], (uint64)g[REG_RBX], (uint64)g[REG_RCX], (uint64)g[REG_RDX], (uint64)g[REG_RSI], (uint64)g[REG_RDI], (uint64)g[REG_RBP], (uint64)g[REG_RSP]));
+			CrashLog_WriteLine(fmt::format("Host registers: r8 {:x} r9 {:x} r10 {:x} r11 {:x} r12 {:x} r13 {:x} r14 {:x} r15 {:x}", (uint64)g[REG_R8], (uint64)g[REG_R9], (uint64)g[REG_R10], (uint64)g[REG_R11], (uint64)g[REG_R12], (uint64)g[REG_R13], (uint64)g[REG_R14], (uint64)g[REG_R15]));
+			// host code bytes around the faulting instruction
+			{
+				std::string hostCode;
+				for (sint32 i = -32; i < 16; i++)
+					hostCode += fmt::format("{}{:02x}", i == 0 ? " [" : (i == 1 ? "] " : " "), ((uint8*)rip)[i]);
+				CrashLog_WriteLine(fmt::format("Host code:{}", hostCode));
+			}
+			uint32 dumpSize = std::min<uint32>(ppcSize, 0x1000);
+			for (uint32 offset = 0; offset < dumpSize; offset += 0x20)
+			{
+				std::string line = fmt::format("PPC {:08x}:", ppcAddr + offset);
+				for (uint32 i = 0; i < 0x20 && offset + i < dumpSize; i += 4)
+					line += fmt::format(" {:08x}", _swapEndianU32(*(uint32*)((uint8*)memory_base + ppcAddr + offset + i)));
+				CrashLog_WriteLine(line);
+			}
+		}
+	}
+#endif
 
 #if BOOST_OS_LINUX
 	char** symbol_trace = backtrace_symbols(backtraceArray, size);

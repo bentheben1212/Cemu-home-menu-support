@@ -176,6 +176,8 @@ void PPCRecompiler_attemptEnter(PPCInterpreter_t* hCPU, uint32 enterAddress)
 }
 bool PPCRecompiler_ApplyIMLPasses(ppcImlGenContext_t& ppcImlGenContext);
 
+void PPCRecompiler_RegisterHostCodeRange(uint32 ppcAddress, uint32 ppcSize, uintptr_t hostStart, size_t hostSize);
+
 PPCRecFunction_t* PPCRecompiler_recompileFunction(PPCFunctionBoundaryTracker::PPCRange_t range, std::set<uint32>& entryAddresses, std::vector<std::pair<MPTR, uint32>>& entryPointsOut, PPCFunctionBoundaryTracker& boundaryTracker)
 {
 	if (range.startAddress >= PPC_REC_CODE_AREA_END)
@@ -282,8 +284,44 @@ PPCRecFunction_t* PPCRecompiler_recompileFunction(PPCFunctionBoundaryTracker::PP
 	}
 	cemuLog_log(LogType::Force, "[Recompiler] PPC 0x{:08x} -> x64: 0x{:x} Took {:.4}ms | Size {:04x} CodeHash {:08x}", (uint32)ppcRecFunc->ppcAddress, (uint64)(uintptr_t)ppcRecFunc->x86Code, bt.GetElapsedMilliseconds(), ppcRecFunc->x86Size, codeHash);
 #endif
-
+	PPCRecompiler_RegisterHostCodeRange(ppcRecFunc->ppcAddress, ppcRecFunc->ppcSize, (uintptr_t)ppcRecFunc->x86Code, ppcRecFunc->x86Size);
 	return ppcRecFunc;
+}
+
+// host code ranges of recompiled functions, so a crash in recompiled code can name the PPC function it came from
+struct PPCRecHostCodeRange
+{
+	uintptr_t hostStart;
+	size_t hostSize;
+	uint32 ppcAddress;
+	uint32 ppcSize;
+};
+static std::vector<PPCRecHostCodeRange> s_hostCodeRanges;
+static std::mutex s_hostCodeRangesMutex;
+
+void PPCRecompiler_RegisterHostCodeRange(uint32 ppcAddress, uint32 ppcSize, uintptr_t hostStart, size_t hostSize)
+{
+	std::unique_lock _l(s_hostCodeRangesMutex);
+	s_hostCodeRanges.push_back({hostStart, hostSize, ppcAddress, ppcSize});
+}
+
+// called from the crash handler: does not wait for the lock
+bool PPCRecompiler_FindFunctionByHostAddress(uintptr_t hostAddr, uint32& ppcAddressOut, uint32& ppcSizeOut, uintptr_t& hostStartOut)
+{
+	std::unique_lock _l(s_hostCodeRangesMutex, std::try_to_lock);
+	if (!_l.owns_lock())
+		return false;
+	for (auto it = s_hostCodeRanges.rbegin(); it != s_hostCodeRanges.rend(); ++it)
+	{
+		if (hostAddr >= it->hostStart && hostAddr < it->hostStart + it->hostSize)
+		{
+			ppcAddressOut = it->ppcAddress;
+			ppcSizeOut = it->ppcSize;
+			hostStartOut = it->hostStart;
+			return true;
+		}
+	}
+	return false;
 }
 
 void PPCRecompiler_NativeRegisterAllocatorPass(ppcImlGenContext_t& ppcImlGenContext)
