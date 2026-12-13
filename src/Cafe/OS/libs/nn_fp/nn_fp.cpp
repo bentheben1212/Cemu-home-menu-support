@@ -8,6 +8,7 @@
 #include "Cafe/OS/libs/nn_common.h"
 #include "util/ChunkedHeap/ChunkedHeap.h"
 #include "Common/CafeString.h"
+#include "Cafe/CafeProcessState.h"
 
 namespace nn
 {
@@ -37,6 +38,17 @@ namespace nn
 			MEMPTR<void> notificationHandler{nullptr};
 			MEMPTR<void> notificationHandlerParam{nullptr};
 		}g_fp = { };
+
+		// host side state of a title's nn_fp. A suspended title (e.g. the Wii U Menu under the HOME Menu) keeps its own:
+		// the next title maps nn_fp again with a new IPC heap and deletes it when it exits
+		CAFE_PROCESS_STATE(g_fp.initCounter);
+		CAFE_PROCESS_STATE(g_fp.isAdminMode);
+		CAFE_PROCESS_STATE(g_fp.isLoggedIn);
+		CAFE_PROCESS_STATE(g_fp.fpdHandle);
+		CAFE_PROCESS_STATE(g_fp.fpBufferHeap);
+		CAFE_PROCESS_STATE(g_fp.getNotificationCalled);
+		CAFE_PROCESS_STATE(g_fp.notificationHandler);
+		CAFE_PROCESS_STATE(g_fp.notificationHandlerParam);
 
 		class
 		{

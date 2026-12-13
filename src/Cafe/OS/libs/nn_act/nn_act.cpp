@@ -608,7 +608,11 @@ void nnActExport_GetDefaultAccount(PPCInterpreter_t* hCPU)
 void nnActExport_GetSlotNo(PPCInterpreter_t* hCPU)
 {
 	// slot of the current (loaded) account, 1 is the first slot (0 is invalid: no account loaded)
-	if (iosu::act::IsAccountUnloaded())
+	// only the Wii U Menu unloads accounts (user switch, adding a user). Other titles opened meanwhile, such as the HOME
+	// Menu, still see the last account: they stop themselves on slot 0
+	const uint64 titleId = CafeSystem::GetForegroundTitleId();
+	const bool isWiiUMenu = (titleId >> 32) == 0x00050010 && ((uint32)titleId & 0xFFFF00FF) == 0x10040000;
+	if (iosu::act::IsAccountUnloaded() && isWiiUMenu)
 	{
 		cemuLog_log(LogType::Force, "nn_act.GetSlotNo() -> 0 (account unloaded)");
 		osLib_returnFromFunction(hCPU, 0);
