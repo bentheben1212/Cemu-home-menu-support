@@ -726,6 +726,11 @@ namespace sysapp
 		return 0;
 	}
 
+	bool HasPendingMiiStudioRequest()
+	{
+		return s_miiStudioRequest.pending;
+	}
+
 	uint64 GetWiiUMenuTitleId()
 	{
 		return _SYSFindWiiUMenuTitleId();

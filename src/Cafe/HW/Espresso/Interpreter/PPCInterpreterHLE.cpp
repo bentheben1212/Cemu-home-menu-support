@@ -16,8 +16,12 @@ static std::string s_hleTableNames[0x4000];
 // Logging the trace ("HLE trace:" lines) is off by default since it makes logs very long. Set the environment
 // variable CEMU_HLE_TRACE=1 to enable it. The trace windows still open without it, so OSPanic can list the last
 // OS calls of the panicking thread
+static std::atomic<bool> s_hleTraceLoggingForced{false}; // set for a run Cemu traces on its own (diagnostics)
+
 static bool _HLETraceLoggingEnabled()
 {
+	if (s_hleTraceLoggingForced.load(std::memory_order_relaxed))
+		return true;
 	static const bool s_enabled = []() {
 		const char* v = getenv("CEMU_HLE_TRACE");
 		const char* t = getenv("CEMU_HLE_TRACE_TITLE");
@@ -66,6 +70,15 @@ void PPCInterpreter_startHLETraceEx(std::string_view reason, uint32 durationMs, 
 void PPCInterpreter_startHLETraceTitleRun(uint64 titleId)
 {
 	PPCInterpreter_startHLETraceEx(fmt::format("whole run of {:016x}, CEMU_HLE_TRACE_TITLE", titleId), 24 * 60 * 60 * 1000, 50000);
+	std::unique_lock _l(s_hleTraceMutex);
+	s_hleTraceMaxPerName = 1000;
+}
+
+// traces the whole run of the current title and logs it without CEMU_HLE_TRACE (used for runs being diagnosed)
+void PPCInterpreter_startHLETraceTitleRunLogged(uint64 titleId, std::string_view reason)
+{
+	s_hleTraceLoggingForced = true;
+	PPCInterpreter_startHLETraceEx(fmt::format("whole run of {:016x}, {}", titleId, reason), 24 * 60 * 60 * 1000, 50000);
 	std::unique_lock _l(s_hleTraceMutex);
 	s_hleTraceMaxPerName = 1000;
 }
@@ -182,9 +195,11 @@ void PPCInterpreter_traceHLECallUnsupported(PPCInterpreter_t* hCPU, const char* 
 		libFuncName, hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5], hCPU->gpr[6], hCPU->spr.LR);
 }
 
+struct OSThread_t;
 namespace coreinit
 {
 	bool __OSIsTracedThreadRunning(); // CEMU_TRACE_THREAD, coreinit_Thread.cpp
+	OSThread_t* OSGetCurrentThread();
 }
 
 // CEMU_TRACE_THREAD: OS calls of the traced thread. Busy threads (like a title's main thread) make thousands of calls per
@@ -258,19 +273,27 @@ void PPCInterpreter_traceThreadUnsupportedCall(PPCInterpreter_t* hCPU, const cha
 
 // calls a supported HLE function and, while a trace is active, logs it with its arguments and result
 // HLE function running on this host thread, for crash logs. -1 once it returned
+// guest threads switch on the same host thread while one waits inside an OS function, so the guest thread that made
+// the call is recorded too: the name is only reported if that thread is the one that crashed
 static thread_local HLEIDX s_currentHLEFunc = -1;
+static thread_local void* s_currentHLEThread = nullptr;
 
 struct HLECallScope
 {
-	HLEIDX prev;
-	HLECallScope(HLEIDX idx) : prev(s_currentHLEFunc) { s_currentHLEFunc = idx; }
-	~HLECallScope() { s_currentHLEFunc = prev; }
+	HLEIDX prevFunc;
+	void* prevThread;
+	HLECallScope(HLEIDX idx) : prevFunc(s_currentHLEFunc), prevThread(s_currentHLEThread)
+	{
+		s_currentHLEFunc = idx;
+		s_currentHLEThread = coreinit::OSGetCurrentThread();
+	}
+	~HLECallScope() { s_currentHLEFunc = prevFunc; s_currentHLEThread = prevThread; }
 };
 
 const char* PPCInterpreter_getCurrentHLECallName()
 {
 	HLEIDX idx = s_currentHLEFunc;
-	if (idx < 0 || idx >= 0x4000)
+	if (idx < 0 || idx >= 0x4000 || s_currentHLEThread != coreinit::OSGetCurrentThread())
 		return nullptr;
 	return s_hleTableNames[idx].c_str();
 }

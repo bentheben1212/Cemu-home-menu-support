@@ -17,6 +17,7 @@
 #include "Common/cpu_features.h"
 #include "input/InputManager.h"
 #include "Cafe/CafeSystem.h"
+#include "Cafe/OS/libs/sysapp/sysapp.h"
 #include "Cafe/HW/Latte/Core/LatteTextureWriteTracking.h"
 #include "Cafe/OS/libs/coreinit/coreinit_Misc.h"
 #include "Cafe/TitleList/TitleList.h"
@@ -445,6 +446,12 @@ void cemu_initForGame()
 			extern void PPCInterpreter_startHLETraceTitleRun(uint64 titleId);
 			PPCInterpreter_startHLETraceTitleRun(CafeSystem::GetForegroundTitleId());
 		}
+	}
+	// Mii Maker opened by the Wii U Menu's Edit Mii crashes; trace its whole run until that is fixed
+	if (sysapp::HasPendingMiiStudioRequest())
+	{
+		extern void PPCInterpreter_startHLETraceTitleRunLogged(uint64 titleId, std::string_view reason);
+		PPCInterpreter_startHLETraceTitleRunLogged(CafeSystem::GetForegroundTitleId(), "Mii Maker launched for Edit Mii");
 	}
 	// wait till GPU thread is initialized
 	while (g_isGPUInitFinished == false) std::this_thread::sleep_for(std::chrono::milliseconds(50));
