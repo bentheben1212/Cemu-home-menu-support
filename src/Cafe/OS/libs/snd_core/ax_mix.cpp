@@ -591,10 +591,48 @@ namespace snd_core
 		*(uint32*)&internalShadowCopy->internalOffsets.currentOffsetPtrHigh = _swapEndianU32(currentOffsetPtr);
 	}
 
+	// byte address of a voice offset (offsets count nibbles for ADPCM, bytes for PCM8 and samples for PCM16)
+	static uint32 _AXVoiceOffsetToAddress(uint32 offset, uint16 format, uint32 ptrHighExtension)
+	{
+		uint32 byteOffset = offset * 2;
+		if (format == AX_FORMAT_ADPCM)
+			byteOffset = offset / 2;
+		else if (format == AX_FORMAT_PCM8)
+			byteOffset = offset;
+		return byteOffset | (ptrHighExtension << 29);
+	}
+
+	// a playing voice whose sample data isn't in guest memory (e.g. a sound whose data failed to load, at address 0)
+	// would crash the mixer. Such a voice is played as silence
+	static bool _AXVoiceHasValidSampleData(AXVPBInternal_t* internalShadowCopy, uint16 format)
+	{
+		if (!internalShadowCopy->playbackState)
+			return true;
+		uint32 ext = _swapEndianU16(internalShadowCopy->internalOffsets.ptrHighExtension);
+		uint32 cur = _AXVoiceOffsetToAddress(_swapEndianU32(*(uint32*)&internalShadowCopy->internalOffsets.currentOffsetPtrHigh), format, ext);
+		uint32 end = _AXVoiceOffsetToAddress(_swapEndianU32(*(uint32*)&internalShadowCopy->internalOffsets.endOffsetPtrHigh), format, ext);
+		uint32 loop = _AXVoiceOffsetToAddress(_swapEndianU32(*(uint32*)&internalShadowCopy->internalOffsets.loopOffsetPtrHigh), format, ext);
+		uint32 lo = std::min({cur, end, loop});
+		uint32 hi = std::max({cur, end, loop});
+		if (lo >= 0x01000000 && memory_isAddressRangeAccessible(lo, hi - lo + 2))
+			return true;
+		static std::atomic<uint32> s_logCount = 0;
+		if (s_logCount.fetch_add(1) < 16)
+			cemuLog_log(LogType::Force, "AX: voice {} plays from invalid memory (format {}, current 0x{:08x}, loop 0x{:08x}, end 0x{:08x}), muted",
+				(uint16)internalShadowCopy->index, format, cur, loop, end);
+		return false;
+	}
+
 	void AXVoiceMix_DecodeSamples(AXVPBInternal_t* internalShadowCopy, float* output, sint32 sampleCount)
 	{
 		uint32 srcFilterMode = _swapEndianU16(internalShadowCopy->srcFilterMode);
 		uint16 format = _swapEndianU16(internalShadowCopy->internalOffsets.format);
+		if (!_AXVoiceHasValidSampleData(internalShadowCopy, format))
+		{
+			for (sint32 i = 0; i < sampleCount; i++)
+				output[i] = 0.0f;
+			return;
+		}
 
 		if (srcFilterMode == AX_FILTER_MODE_TAP)
 		{
