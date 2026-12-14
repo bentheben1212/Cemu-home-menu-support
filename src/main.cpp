@@ -13,6 +13,7 @@
 #include "Cafe/CafeSystem.h"
 #include "Cafe/TitleList/TitleList.h"
 #include "Cafe/TitleList/SaveList.h"
+#include "Cafe/SetupSandbox.h"
 
 #include "Common/ExceptionHandler/ExceptionHandler.h"
 #include "Common/cpu_features.h"
@@ -144,7 +145,9 @@ void CemuCommonInit()
 	// init Cafe system
 	CafeSystem::Initialize();
 	// init title list
-	CafeTitleList::Initialize(ActiveSettings::GetUserDataPath("title_list_cache.xml"));
+	// the setup sandbox keeps its own title list, so titles of the real mlc01 are never used (or cached) there
+	SetupSandbox::LogStartup();
+	CafeTitleList::Initialize(SetupSandbox::IsActive() ? SetupSandbox::GetRoot() / "title_list_cache.xml" : ActiveSettings::GetUserDataPath("title_list_cache.xml"));
 	for (auto& it : GetConfig().game_paths)
 		CafeTitleList::AddScanPath(_utf8ToPath(it));
 	fs::path mlcPath = ActiveSettings::GetMlcPath();

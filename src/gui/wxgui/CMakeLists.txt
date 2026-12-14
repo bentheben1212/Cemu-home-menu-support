@@ -39,6 +39,8 @@ add_library(CemuWxGui STATIC
   dialogs/CreateAccount/wxCreateAccountDialog.cpp
   dialogs/CreateAccount/wxCreateAccountDialog.h
   dialogs/SaveImport/SaveImportWindow.cpp
+  dialogs/SetupSandbox/SetupSandboxDialog.cpp
+  dialogs/SetupSandbox/SetupSandboxDialog.h
   dialogs/SaveImport/SaveImportWindow.h
   dialogs/SaveImport/SaveTransfer.cpp
   dialogs/SaveImport/SaveTransfer.h

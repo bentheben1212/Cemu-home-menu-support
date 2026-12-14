@@ -65,7 +65,27 @@ current title and starts the next, like the console's launcher.
   kernel calls are logged stubs (`root:` lines, first 16 calls each). Fallback to the default title on OSPanic,
   `OSSendFatalError` or no title after 10 s (watchdog); an HLE trace runs for root's first 10 s. No extracted
   root.rpx: the default title starts directly.
-- `NeedsInitialSetup`/`LaunchInitialSetup` is the hook for the System Manager phase (first-time setup).
+- `NeedsInitialSetup`/`LaunchInitialSetup`: `cafe.initial_launch` 0xFF. On the real mlc01 it only logs "not supported" and
+  starts the menu; in the setup sandbox the menu handles it.
+
+**First-time setup** (in progress; plan approved 2026-12-14).
+- No separate setup title. The Wii U Menu reads `cafe.initial_launch`, prepares System Settings (`00050010-10047x00`:
+  `MCP_GetTitleInfoByTitleAndDeviceType`, `ACPAssignTitlePatch`) and calls `sysapp._SYSLaunchSettingsDirect`. That call
+  currently only dumps its argument block (`_SYSLaunchSettingsDirect r3/r4` lines), starts a 3 s HLE trace and the setup
+  survey; nothing is launched yet. Settings `jump_to` values are listed in `sysapp.cpp` (0x64 initial configuration,
+  0x66 Delete All Content).
+- Value meanings (unconfirmed): 255 after Delete All Content, 0 initial setup, 1 account setup, 2 normal.
+- Delete All Content: System Settings writes `initial_launch` 255, then calls `MCP_InitializeIvs`,
+  `MCP_DeleteUserDataWithException`, `UCDeleteSysConfig` (unsupported; must only ever act in the sandbox).
+- Setup survey (`CafeBoot::SurveySetupTitles`, `setup survey:` lines): imports of the menu, System Settings, Mii Maker
+  and Parental Controls that Cemu doesn't implement, plus config item names. Libraries Cemu registers only when mapped
+  are listed as "not checked".
+- **Setup sandbox** (`SetupSandbox.cpp`, File > Test first-time setup): a copy of `sys/` of mlc01 in the fork's data folder
+  (`~/.local/share/Cemu-CafeOS/setup-sandbox/mlc01`, own title list cache, snapshot of `sys/config`, no `usr/`). "Start
+  setup" restarts Cemu with `--mlc <sandbox>` and launches Cafe OS. `SetupSandbox::GuardWrite` refuses host writes
+  outside the sandbox (FSA, UC config, accounts, Mii images, connection profiles) with `sandbox: blocked write` lines.
+  Reset sets `initial_launch` (255/0/1/2) and can restore `sys/config` and empty `usr/`. The real mlc01 is never
+  written by setup work.
 - Settings: "Fast boot to Wii U Menu" (skips the sequence), "Show system titles in game list" (default off; system
   titles `0005001x`/`00050030` are hidden, the "Launch Cafe OS" entry shows when the Wii U Menu is installed).
 - Known gap: root doesn't stay resident (one process at a time), so crash auto-restart, standby and reboot are
@@ -177,6 +197,6 @@ default on).
 - Physical keyboard typing into the real swkbd (fake USB keyboard via `nsyskbd`) and dead-key/accent composition in
   the KPR queue.
 - Process suspend is Linux only; other platforms close and restart the title.
-- Boot: root resident as a suspended background process, first-time setup when `cafe.initial_launch` is 0xFF, eco
+- Boot: root resident as a suspended background process, first-time setup (see above), eco
   mode (ecop), checking that the console's `system.xml` `default_title_id` is used. The splash and boot sound work
   (root draws and plays them from its own data, apparently not from `splash.z`/`sound.z`).

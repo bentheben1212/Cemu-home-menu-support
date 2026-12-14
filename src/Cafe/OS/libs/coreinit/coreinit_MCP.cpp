@@ -11,6 +11,7 @@
 
 #include "Cafe/CafeSystem.h"
 #include "config/ActiveSettings.h"
+#include "Cafe/SetupSandbox.h"
 #include <pugixml.hpp>
 #include <boost/algorithm/string.hpp>
 
@@ -741,6 +742,8 @@ namespace uc
 
 	static bool SaveGroupFile(const fs::path& path, pugi::xml_document& doc)
 	{
+		if (!SetupSandbox::GuardWrite(path, "UC config"))
+			return false;
 		std::error_code ec;
 		fs::create_directories(path.parent_path(), ec);
 		fs::path tmpPath = path;

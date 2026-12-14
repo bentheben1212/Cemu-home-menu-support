@@ -3,6 +3,7 @@
 #include "Cafe/Filesystem/fscDeviceHostFS.h"
 
 #include "Common/FileStream.h"
+#include "Cafe/SetupSandbox.h"
 
 /* FSCVirtualFile implementation for HostFS */
 
@@ -167,6 +168,12 @@ FSCVirtualFile* FSCVirtualFile_Host::OpenFile(const fs::path& path, FSC_ACCESS_F
 	{
 		FileStream* fs{};
 		bool writeAccessRequested = HAS_FLAG(accessFlags, FSC_ACCESS_FLAG::WRITE_PERMISSION);
+		bool createRequested = HAS_FLAG(accessFlags, FSC_ACCESS_FLAG::FILE_ALLOW_CREATE) || HAS_FLAG(accessFlags, FSC_ACCESS_FLAG::FILE_ALWAYS_CREATE);
+		if ((writeAccessRequested || createRequested) && !SetupSandbox::GuardWrite(path, "FSA open for writing"))
+		{
+			fscStatus = FSC_STATUS_FILE_NOT_FOUND;
+			return nullptr;
+		}
 		if (HAS_FLAG(accessFlags, FSC_ACCESS_FLAG::FILE_ALLOW_CREATE))
 		{
 			fs = FileStream::openFile2(path, writeAccessRequested);
@@ -232,6 +239,11 @@ public:
 	bool fscDeviceCreateDir(std::string_view path, void* ctx, sint32* fscStatus) override
 	{
 		fs::path dirPath = _utf8ToPath(path);
+		if (!SetupSandbox::GuardWrite(dirPath, "FSA create directory"))
+		{
+			*fscStatus = FSC_STATUS_INVALID_PATH;
+			return false;
+		}
 		if (fs::exists(dirPath))
 		{
 			if (!fs::is_directory(dirPath))
@@ -257,6 +269,11 @@ public:
 			*fscStatus = FSC_STATUS_FILE_NOT_FOUND;
 			return false;
 		}
+		if (!SetupSandbox::GuardWrite(_path, "FSA remove"))
+		{
+			*fscStatus = FSC_STATUS_INVALID_PATH;
+			return false;
+		}
 		if (!fs::remove(_path, ec))
 		{
 			cemu_assert_unimplemented(); // return correct error (e.g. if directory is non-empty)
@@ -274,6 +291,11 @@ public:
 		if (!fs::exists(_srcPath, ec))
 		{
 			*fscStatus = FSC_STATUS_FILE_NOT_FOUND;
+			return false;
+		}
+		if (!SetupSandbox::GuardWrite(_srcPath, "FSA rename (source)") || !SetupSandbox::GuardWrite(_dstPath, "FSA rename (target)"))
+		{
+			*fscStatus = FSC_STATUS_INVALID_PATH;
 			return false;
 		}
 		fs::rename(_srcPath, _dstPath, ec);

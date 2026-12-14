@@ -3,6 +3,7 @@
 #include "nn_ac.h"
 #include "Common/socket.h"
 #include "Common/FileStream.h"
+#include "Cafe/SetupSandbox.h"
 #include "config/ActiveSettings.h"
 #include "config/CemuConfig.h"
 #include "util/helpers/helpers.h"
@@ -400,6 +401,8 @@ namespace nn_ac
 			data.insert(data.end(), raw, raw + sizeof(NetConfProfile));
 		}
 		fs::path path = GetStorePath();
+		if (!SetupSandbox::GuardWrite(path, "connection profiles"))
+			return;
 		std::error_code ec;
 		fs::create_directories(path.parent_path(), ec);
 		if (!FileStream::WriteFileAtomic(path, data))

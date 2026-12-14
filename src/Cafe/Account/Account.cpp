@@ -5,6 +5,7 @@
 #include "config/ActiveSettings.h"
 #include "Cafe/IOSU/legacy/iosu_crypto.h"
 #include "Common/FileStream.h"
+#include "Cafe/SetupSandbox.h"
 #include <boost/random/uniform_int.hpp>
 
 #include <random>
@@ -175,6 +176,8 @@ std::error_code Account::Load()
 std::error_code Account::Save()
 {
 	fs::path path = ActiveSettings::GetMlcPath(fmt::format(L"usr/save/system/act/{:08x}", m_persistent_id));
+	if (!SetupSandbox::GuardWrite(path, "account"))
+		return std::make_error_code(std::errc::permission_denied);
 	if (!fs::exists(path))
 	{
 		std::error_code ec;
@@ -370,6 +373,8 @@ void Account::UpdatePersisidDat()
 {
 	const auto max_id = std::max(kMinPersistendId, GetNextPersistentId() - 1);
 	const auto file = ActiveSettings::GetMlcPath("usr/save/system/act/persisid.dat");
+	if (!SetupSandbox::GuardWrite(file, "persisid.dat"))
+		return;
 	std::ofstream f(file);
 	if(f.is_open())
 	{

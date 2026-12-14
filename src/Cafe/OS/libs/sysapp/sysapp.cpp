@@ -9,6 +9,7 @@
 #include "Cafe/OS/libs/nn_acp/nn_acp.h"
 #include "Cafe/OS/libs/coreinit/coreinit_SysHeap.h"
 #include "Cafe/IOSU/legacy/iosu_act.h"
+#include "Cafe/CafeBoot.h"
 
 typedef struct  
 {
@@ -500,6 +501,59 @@ void sysappExport__SYSGetSettingsArgs(PPCInterpreter_t* hCPU)
 		settingsArgs->jumpTo = 0x00;
 
 	osLib_returnFromFunction(hCPU, r);
+}
+
+// logs size bytes at addr as hex + ASCII, 16 per line
+static void _sysappLogMemory(std::string_view label, MPTR addr, uint32 size)
+{
+	if (addr == MPTR_NULL || !memory_isAddressRangeAccessible(addr, size))
+	{
+		cemuLog_log(LogType::Force, "{}: 0x{:08x} not readable", label, addr);
+		return;
+	}
+	const uint8* p = memory_getPointerFromVirtualOffset(addr);
+	for (uint32 off = 0; off < size; off += 16)
+	{
+		std::string hex, ascii;
+		for (uint32 i = off; i < off + 16 && i < size; i++)
+		{
+			hex += fmt::format("{:02x}{}", p[i], (i & 3) == 3 ? " " : "");
+			ascii.push_back(p[i] >= 0x20 && p[i] < 0x7F ? (char)p[i] : '.');
+		}
+		cemuLog_log(LogType::Force, "{} +{:02x} (0x{:08x}): {} |{}|", label, off, addr + off, hex, ascii);
+	}
+}
+
+// The Wii U Menu calls this when cafe.initial_launch asks for first-time setup (seen at 255, after reading
+// cafe.initial_launch and preparing System Settings 00050010-10047x00). For now only logged: the argument block is
+// dumped so its layout (jump_to, first_boot_kind, ...) can be worked out; nothing is launched
+void sysappExport__SYSLaunchSettingsDirect(PPCInterpreter_t* hCPU)
+{
+	static std::atomic<sint32> s_logBudget = 4;
+	MPTR r3 = hCPU->gpr[3];
+	MPTR r4 = hCPU->gpr[4];
+	if (s_logBudget.fetch_sub(1) > 0)
+	{
+		cemuLog_log(LogType::Force, "_SYSLaunchSettingsDirect(r3 0x{:08x}, r4 0x{:08x}, r5 0x{:08x}) LR 0x{:08x}, caller title {:016x}: not launched yet, arguments logged",
+			r3, r4, hCPU->gpr[5], hCPU->spr.LR, CafeSystem::GetForegroundTitleId());
+		_sysappLogMemory("_SYSLaunchSettingsDirect r3", r3, 0x40);
+		_sysappLogMemory("_SYSLaunchSettingsDirect r4", r4, 0x40);
+		// guessed layout of r3, like _SYSGetSettingsArgs' output: standard args (anchor, anchor size), then jump_to,
+		// first_boot_kind / needs_return. The words above are the real data
+		if (r3 != MPTR_NULL && memory_isAddressRangeAccessible(r3, 0x10))
+		{
+			uint32 w[4];
+			for (int i = 0; i < 4; i++)
+				w[i] = memory_readU32(r3 + i * 4);
+			cemuLog_log(LogType::Force, "_SYSLaunchSettingsDirect r3 decoded (guess): anchor 0x{:08x} size 0x{:x}, then 0x{:x} (jump_to?), 0x{:x} (first_boot_kind?)", w[0], w[1], w[2], w[3]);
+			if (w[0] != 0 && w[1] != 0 && w[1] <= 0x1000)
+				_sysappLogMemory("_SYSLaunchSettingsDirect anchor", w[0], std::min<uint32>(w[1], 0x80));
+		}
+		// what the menu does next
+		PPCInterpreter_startHLETraceLogged("_SYSLaunchSettingsDirect", 3000, 300);
+		CafeBoot::SurveySetupTitles();
+	}
+	osLib_returnFromFunction(hCPU, 0);
 }
 
 struct  
@@ -1339,6 +1393,7 @@ namespace sysapp
 			osLib_addFunction("sysapp", "_SYSLaunchAccountDirect", sysappExport__SYSLaunchAccountDirect);
 			osLib_addFunction("sysapp", "_SYSGetMiiStudioArgs", sysappExport__SYSGetMiiStudioArgs);
 			osLib_addFunction("sysapp", "_SYSGetSettingsArgs", sysappExport__SYSGetSettingsArgs);
+			osLib_addFunction("sysapp", "_SYSLaunchSettingsDirect", sysappExport__SYSLaunchSettingsDirect);
 			osLib_addFunction("sysapp", "_SYSReturnToCallerWithStandardResult", sysappExport__SYSReturnToCallerWithStandardResult);
 
 			osLib_addFunction("sysapp", "_SYSGetSystemApplicationTitleId", sysappExport__SYSGetSystemApplicationTitleId);

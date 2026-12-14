@@ -8,6 +8,8 @@ add_library(CemuCafe
   CafeBoot.cpp
   CafeBoot.h
   CafeSystem.cpp
+  SetupSandbox.cpp
+  SetupSandbox.h
   CafeSystem.h
   Filesystem/fsc.cpp
   Filesystem/fscDeviceHostFS.cpp

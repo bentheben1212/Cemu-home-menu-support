@@ -26,4 +26,9 @@ namespace CafeBoot
 
 	// the default title of the current boot (set by PrepareBoot), for root's OSLaunchTitlel and the fallback
 	TitleId GetBootDefaultTitle();
+
+	// logs what the titles of first-time setup (Wii U Menu, System Settings, Mii Maker, Parental Controls) import that
+	// Cemu doesn't implement, and the config items they name. Once per session; called when the menu first asks for
+	// System Settings
+	void SurveySetupTitles();
 }

@@ -1,4 +1,5 @@
 #include "iosu_act.h"
+#include "Cafe/SetupSandbox.h"
 #include "iosu_ioctl.h"
 
 #include "Cafe/OS/libs/nn_common.h"
@@ -858,6 +859,8 @@ namespace iosu
 
 		static bool _WriteFileAtomic(const fs::path& path, const std::vector<uint8>& data)
 		{
+			if (!SetupSandbox::GuardWrite(path, "account file"))
+				return false;
 			fs::path tmpPath = path;
 			tmpPath += ".tmp";
 			{

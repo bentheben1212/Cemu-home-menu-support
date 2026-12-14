@@ -126,6 +126,21 @@ sint32 osLib_getFunctionIndex(const char* libraryName, const char* functionName)
 	return -1;
 }
 
+// true if any function of the library is registered. Many HLE modules register their functions only once a title maps
+// them (COSModule::RPLMapped), so a library that isn't registered yet can't be checked for missing functions
+bool osLib_isLibraryRegistered(std::string_view libraryName)
+{
+	if (!s_osFunctionTable)
+		return false;
+	std::string prefix = fmt::format("{}.", libraryName);
+	for (auto& it : *s_osFunctionTable)
+	{
+		if (it.name.size() > prefix.size() && it.name.compare(0, prefix.size(), prefix) == 0)
+			return true;
+	}
+	return false;
+}
+
 void osLib_addVirtualPointer(const char* libraryName, const char* functionName, uint32 vPtr)
 {
 	// calculate hash

@@ -36,6 +36,8 @@
 #include "Cafe/TitleList/TitleList.h"
 #include "Cafe/CafeProcess.h"
 #include "Cafe/CafeBoot.h"
+#include "Cafe/SetupSandbox.h"
+#include "wxgui/dialogs/SetupSandbox/SetupSandboxDialog.h"
 #include "Cemu/DiscordPresence/DiscordPresence.h"
 #include "util/ScreenSaver/ScreenSaver.h"
 #include "util/helpers/SystemException.h"
@@ -85,6 +87,7 @@ enum
 	MAINFRAME_MENU_ID_FILE_RECENT_0,
 	MAINFRAME_MENU_ID_FILE_RECENT_LAST = MAINFRAME_MENU_ID_FILE_RECENT_0 + 15,
 	MAINFRAME_MENU_ID_FILE_LAUNCH_CAFE_OS,
+	MAINFRAME_MENU_ID_FILE_TEST_SETUP,
 	// options
 	MAINFRAME_MENU_ID_OPTIONS_FULLSCREEN = 20200,
 	MAINFRAME_MENU_ID_OPTIONS_SECOND_WINDOW_PADVIEW,
@@ -182,6 +185,7 @@ EVT_MOVE(MainWindow::OnMove)
 // file menu
 EVT_MENU(MAINFRAME_MENU_ID_FILE_LOAD, MainWindow::OnFileMenu)
 EVT_MENU(MAINFRAME_MENU_ID_FILE_LAUNCH_CAFE_OS, MainWindow::OnFileMenu)
+EVT_MENU(MAINFRAME_MENU_ID_FILE_TEST_SETUP, MainWindow::OnFileMenu)
 EVT_MENU(MAINFRAME_MENU_ID_FILE_INSTALL_UPDATE, MainWindow::OnInstallUpdate)
 EVT_MENU(MAINFRAME_MENU_ID_FILE_OPEN_CEMU_FOLDER, MainWindow::OnOpenFolder)
 EVT_MENU(MAINFRAME_MENU_ID_FILE_OPEN_MLC_FOLDER, MainWindow::OnOpenFolder)
@@ -378,6 +382,10 @@ MainWindow::MainWindow()
 
 	LoadSettings();
 
+	// "Start setup" restarted Cemu on the setup sandbox: launch Cafe OS right away
+	if (!quick_launch && SetupSandbox::IsActive() && SetupSandbox::ConsumeAutostart())
+		RequestLaunchCafeOS();
+
 	#ifdef ENABLE_DISCORD_RPC
 	if (GetWxGUIConfig().use_discord_presence)
 			m_discord = std::make_unique<DiscordPresence>();
@@ -445,6 +453,8 @@ void MainWindow::DestroyGameListAndStatusBar()
 
 wxString MainWindow::GetInitialWindowTitle()
 {
+	if (SetupSandbox::IsActive())
+		return wxString("[SETUP SANDBOX] ") + BUILD_VERSION_WITH_NAME_STRING;
 	return BUILD_VERSION_WITH_NAME_STRING;
 }
 
@@ -695,6 +705,13 @@ void MainWindow::OnFileMenu(wxCommandEvent& event)
 	else if (menuId == MAINFRAME_MENU_ID_FILE_LAUNCH_CAFE_OS)
 	{
 		LaunchCafeOS();
+	}
+	else if (menuId == MAINFRAME_MENU_ID_FILE_TEST_SETUP)
+	{
+		if (m_game_launched)
+			return;
+		SetupSandboxDialog dialog(this);
+		dialog.ShowModal();
 	}
 }
 
@@ -1529,7 +1546,10 @@ void MainWindow::OnRequestGameListRefresh(wxCommandEvent& event)
 
 void MainWindow::OnSetWindowTitle(wxCommandEvent& event)
 {
-	this->SetTitle(event.GetString());
+	if (SetupSandbox::IsActive())
+		this->SetTitle("[SETUP SANDBOX] " + event.GetString());
+	else
+		this->SetTitle(event.GetString());
 }
 
 void MainWindow::OnKeyUp(wxKeyEvent& event)
@@ -2238,6 +2258,7 @@ void MainWindow::RecreateMenu()
 	{
 		m_loadMenuItem = m_fileMenu->Append(MAINFRAME_MENU_ID_FILE_LOAD, _("&Load..."));
 		m_fileMenu->Append(MAINFRAME_MENU_ID_FILE_LAUNCH_CAFE_OS, _("Launch &Cafe OS"));
+		m_fileMenu->Append(MAINFRAME_MENU_ID_FILE_TEST_SETUP, SetupSandbox::IsActive() ? _("Setup sandbox...") : _("Test first-time setup..."));
 		m_installUpdateMenuItem = m_fileMenu->Append(MAINFRAME_MENU_ID_FILE_INSTALL_UPDATE, _("&Install game title, update or DLC..."));
 
 		wxMenu* recentMenu = new wxMenu();

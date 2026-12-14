@@ -5,6 +5,9 @@
 #include "config/CemuConfig.h"
 #include "util/helpers/helpers.h"
 #include "Common/FileStream.h"
+#include "Cafe/SetupSandbox.h"
+#include "Cafe/OS/common/OSCommon.h"
+#include "config/SystemLibraries.h"
 #include <pugixml.hpp>
 #include <boost/algorithm/string.hpp>
 
@@ -34,6 +37,8 @@
 
 // rpl.cpp: file from code/ of the system libraries title (00050010-1000400A), extracted or NUS
 extern std::optional<std::vector<uint8>> RPLLoader_GetFirmwareLibrary(std::string_view fileName);
+// OSCommon.cpp: true if any function of the library is registered
+extern bool osLib_isLibraryRegistered(std::string_view libraryName);
 
 namespace CafeBoot
 {
@@ -199,12 +204,20 @@ namespace CafeBoot
 		return s;
 	}
 
-	static void AnalyzeRootRpx(const std::vector<uint8>& file)
+	struct RpxInfo
+	{
+		std::vector<RpxSection> sections;
+		uint16 shStrNdx{};
+		std::map<std::string, std::set<std::string>> funcImports, dataImports; // library -> symbol names
+	};
+
+	// reads the section table, the (decompressed) sections and the imports of an RPX/RPL
+	static bool ParseRpx(std::string_view label, const std::vector<uint8>& file, RpxInfo& info)
 	{
 		if (file.size() < 0x34 || file[0] != 0x7F || file[1] != 'E' || file[2] != 'L' || file[3] != 'F' || file[4] != 1 || file[5] != 2)
 		{
-			cemuLog_log(LogType::Force, "boot: root.rpx is not a big-endian ELF32 file");
-			return;
+			cemuLog_log(LogType::Force, "{} is not a big-endian ELF32 file", label);
+			return false;
 		}
 		uint32 shOff = _be32(file.data() + 0x20);
 		uint16 shEntSize = _be16(file.data() + 0x2E);
@@ -212,10 +225,12 @@ namespace CafeBoot
 		uint16 shStrNdx = _be16(file.data() + 0x32);
 		if (shEntSize < 40 || (uint64)shOff + (uint64)shNum * shEntSize > file.size())
 		{
-			cemuLog_log(LogType::Force, "boot: root.rpx has an invalid section table");
-			return;
+			cemuLog_log(LogType::Force, "{} has an invalid section table", label);
+			return false;
 		}
-		std::vector<RpxSection> sections(shNum);
+		info.shStrNdx = shStrNdx;
+		std::vector<RpxSection>& sections = info.sections;
+		sections.resize(shNum);
 		for (uint32 i = 0; i < shNum; i++)
 		{
 			const uint8* sh = file.data() + shOff + i * shEntSize;
@@ -247,7 +262,6 @@ namespace CafeBoot
 		}
 
 		// imports: symbols whose section is an import section (.fimport_<lib> functions, .dimport_<lib> data)
-		std::map<std::string, std::set<std::string>> funcImports, dataImports;
 		for (auto& symtab : sections)
 		{
 			if (symtab.type != SHT_SYMTAB_ || symtab.link >= sections.size())
@@ -268,14 +282,52 @@ namespace CafeBoot
 						lib = lib.substr(9);
 				}
 				std::string name = _readCString(strtab, _be32(sym));
-				if (name.empty())
+				if (name.empty() || boost::starts_with(name, ".fimport_") || boost::starts_with(name, ".dimport_"))
 					continue;
 				if (boost::starts_with(impSection.name, ".dimport_"))
-					dataImports[lib].emplace(name);
+					info.dataImports[lib].emplace(name);
 				else
-					funcImports[lib].emplace(name);
+					info.funcImports[lib].emplace(name);
 			}
 		}
+		return true;
+	}
+
+	// printable strings (5+ characters) in the data sections, each once; visitor returns false to stop
+	static void ForEachRpxString(const RpxInfo& info, const std::function<bool(const RpxSection&, const std::string&)>& visitor)
+	{
+		std::set<std::string> seen;
+		for (uint32 sectionIndex = 0; sectionIndex < info.sections.size(); sectionIndex++)
+		{
+			const RpxSection& s = info.sections[sectionIndex];
+			if (s.type == SHT_NOBITS_ || (s.flags & SHF_EXECINSTR_) || s.type == SHT_SYMTAB_ || s.type >= 0x80000000 || sectionIndex == info.shStrNdx)
+				continue;
+			if (s.name == ".strtab" || s.name == ".shstrtab")
+				continue;
+			std::string cur;
+			for (size_t i = 0; i <= s.data.size(); i++)
+			{
+				uint8 c = i < s.data.size() ? s.data[i] : 0;
+				if (c >= 0x20 && c < 0x7F)
+				{
+					cur.push_back((char)c);
+					continue;
+				}
+				if (cur.size() >= 5 && seen.emplace(cur).second)
+				{
+					if (!visitor(s, cur))
+						return;
+				}
+				cur.clear();
+			}
+		}
+	}
+
+	static void AnalyzeRootRpx(const std::vector<uint8>& file)
+	{
+		RpxInfo info;
+		if (!ParseRpx("boot: root.rpx", file, info))
+			return;
 		auto logImports = [](const char* kind, const std::map<std::string, std::set<std::string>>& imports) {
 			for (auto& [lib, names] : imports)
 			{
@@ -288,49 +340,28 @@ namespace CafeBoot
 				}
 			}
 		};
-		cemuLog_log(LogType::Force, "boot: root.rpx: {} sections, imports from {} libraries", shNum, funcImports.size());
-		logImports("functions", funcImports);
-		logImports("data", dataImports);
+		cemuLog_log(LogType::Force, "boot: root.rpx: {} sections, imports from {} libraries", info.sections.size(), info.funcImports.size());
+		logImports("functions", info.funcImports);
+		logImports("data", info.dataImports);
 
 		// notable strings in data sections: paths, file names and boot-related words (where the boot logo comes from)
 		static const char* s_keywords[] = { "/vol/", "/dev/", ".xml", ".rpx", ".rpl", ".szs", ".arc", ".bflim", ".bflyt", ".bfsar",
 			".bfstm", ".tga", ".bin", ".dat", ".h264", ".mp4", "boot", "logo", "eco", "fast", "initial", "launch", "setup", "menu",
 			"quick", "wait", "splash", "movie", "standby", "title", "power", "shutdown" };
-		std::set<std::string> seen;
 		sint32 budget = 160;
-		for (uint32 sectionIndex = 0; sectionIndex < sections.size(); sectionIndex++)
-		{
-			const RpxSection& s = sections[sectionIndex];
-			if (s.type == SHT_NOBITS_ || (s.flags & SHF_EXECINSTR_) || s.type == SHT_SYMTAB_ || s.type >= 0x80000000 || sectionIndex == shStrNdx)
-				continue;
-			if (s.name == ".strtab" || s.name == ".shstrtab")
-				continue;
-			std::string cur;
-			for (size_t i = 0; i <= s.data.size() && budget > 0; i++)
+		ForEachRpxString(info, [&](const RpxSection& s, const std::string& str) {
+			std::string lower = boost::to_lower_copy(str);
+			for (const char* kw : s_keywords)
 			{
-				uint8 c = i < s.data.size() ? s.data[i] : 0;
-				if (c >= 0x20 && c < 0x7F)
+				if (lower.find(kw) != std::string::npos)
 				{
-					cur.push_back((char)c);
-					continue;
+					cemuLog_log(LogType::Force, "boot: root.rpx string ({}): \"{}\"", s.name, str);
+					budget--;
+					break;
 				}
-				if (cur.size() >= 5 && !seen.contains(cur))
-				{
-					std::string lower = boost::to_lower_copy(cur);
-					for (const char* kw : s_keywords)
-					{
-						if (lower.find(kw) != std::string::npos)
-						{
-							seen.emplace(cur);
-							cemuLog_log(LogType::Force, "boot: root.rpx string ({}): \"{}\"", s.name, cur);
-							budget--;
-							break;
-						}
-					}
-				}
-				cur.clear();
 			}
-		}
+			return budget > 0;
+		});
 		if (budget <= 0)
 			cemuLog_log(LogType::Force, "boot: root.rpx: more strings not logged");
 	}
@@ -453,6 +484,194 @@ namespace CafeBoot
 		}
 	}
 
+	/* setup survey: what the titles that run first-time setup need from Cemu. Runs once, when the Wii U Menu first
+	   asks for System Settings (_SYSLaunchSettingsDirect), so the libraries the menu maps are registered by then */
+
+	// the extracted main executable of system title 00050010-<low>: code/<cos.xml argstr>, or the only .rpx in code/
+	static std::optional<fs::path> FindSystemTitleRpx(uint32 titleIdLow)
+	{
+		auto typeDir = FindChildCaseInsensitive(ActiveSettings::GetMlcPath("sys/title"), "00050010");
+		if (!typeDir)
+			return std::nullopt;
+		auto titleDir = FindChildCaseInsensitive(*typeDir, fmt::format("{:08x}", titleIdLow));
+		if (!titleDir)
+			return std::nullopt;
+		auto codeDir = FindChildCaseInsensitive(*titleDir, "code");
+		if (!codeDir)
+			return std::nullopt;
+		if (auto cosXml = FindChildCaseInsensitive(*codeDir, "cos.xml"))
+		{
+			pugi::xml_document doc;
+			if (doc.load_file(cosXml->c_str()))
+			{
+				std::string argstr = doc.child("app").child("argstr").text().as_string();
+				boost::trim(argstr);
+				if (auto rpx = FindChildCaseInsensitive(*codeDir, argstr.substr(0, argstr.find(' '))); rpx && !argstr.empty())
+					return rpx;
+			}
+		}
+		std::error_code ec;
+		for (auto& entry : fs::directory_iterator(*codeDir, ec))
+		{
+			if (boost::iends_with(_pathToUtf8(entry.path().filename()), ".rpx"))
+				return entry.path();
+		}
+		return std::nullopt;
+	}
+
+	// UC config groups (sys/config/<group>.xml) whose item names are worth logging
+	static bool IsConfigItemName(const std::string& str)
+	{
+		if (str.size() > 64 || str.find('.') == std::string::npos)
+			return false;
+		for (char c : str)
+		{
+			if (!(islower((unsigned char)c) || isdigit((unsigned char)c) || c == '_' || c == '.'))
+				return false;
+		}
+		std::string group = str.substr(0, str.find('.'));
+		static const char* s_groups[] = { "cafe", "caffeine", "parent", "cos", "nn", "spotpass", "coppa", "console", "ccr", "avm",
+			"wpad", "btstd", "im_cfg", "rmt", "ecp", "drc", "eula", "system", "netconf", "ac", "dt" };
+		for (const char* g : s_groups)
+		{
+			if (group == g)
+				return true;
+		}
+		return boost::starts_with(group, "p_acct") || boost::starts_with(group, "s_acct");
+	}
+
+	static void SurveySetupTitle(std::string_view name, std::initializer_list<uint32> titleIdLows)
+	{
+		std::optional<fs::path> rpxPath;
+		uint32 foundLow = 0;
+		for (uint32 low : titleIdLows)
+		{
+			if ((rpxPath = FindSystemTitleRpx(low)))
+			{
+				foundLow = low;
+				break;
+			}
+		}
+		if (!rpxPath)
+		{
+			cemuLog_log(LogType::Force, "setup survey: {}: not installed (no extracted code/*.rpx in mlc01/sys/title/00050010)", name);
+			return;
+		}
+		auto file = FileStream::LoadIntoMemory(*rpxPath);
+		if (!file)
+		{
+			cemuLog_log(LogType::Force, "setup survey: {}: can't read {}", name, _pathToUtf8(*rpxPath));
+			return;
+		}
+		std::string label = fmt::format("setup survey: {} (00050010-{:08x}, {})", name, foundLow, _pathToUtf8(rpxPath->filename()));
+		RpxInfo info;
+		if (!ParseRpx(label, *file, info))
+			return;
+		size_t total = 0, missingCount = 0;
+		std::vector<std::string> notLoaded, realLibs;
+		std::vector<std::pair<std::string, std::vector<std::string>>> missing;
+		for (auto& [lib, names] : info.funcImports)
+		{
+			total += names.size();
+			if (SystemLibraries_Find(lib))
+			{
+				realLibs.emplace_back(fmt::format("{} ({})", lib, names.size()));
+				continue;
+			}
+			if (!osLib_isLibraryRegistered(lib))
+			{
+				notLoaded.emplace_back(fmt::format("{} ({})", lib, names.size()));
+				continue;
+			}
+			std::vector<std::string> list;
+			for (auto& n : names)
+			{
+				if (osLib_getFunctionIndex(lib.c_str(), n.c_str()) < 0)
+					list.emplace_back(n);
+			}
+			if (!list.empty())
+			{
+				missingCount += list.size();
+				missing.emplace_back(lib, std::move(list));
+			}
+		}
+		for (auto& [lib, names] : info.dataImports)
+		{
+			total += names.size();
+			if (SystemLibraries_Find(lib) || !osLib_isLibraryRegistered(lib))
+				continue;
+			std::vector<std::string> list;
+			for (auto& n : names)
+			{
+				if (osLib_getPointer(lib.c_str(), n.c_str()) == 0xFFFFFFFF)
+					list.emplace_back(n + " (data)");
+			}
+			if (!list.empty())
+			{
+				missingCount += list.size();
+				missing.emplace_back(lib, std::move(list));
+			}
+		}
+		cemuLog_log(LogType::Force, "{}: {} imports from {} libraries, {} not implemented in Cemu", label, total, info.funcImports.size(), missingCount);
+		for (auto& [lib, list] : missing)
+		{
+			for (size_t i = 0; i < list.size(); i += 12)
+			{
+				size_t end = std::min(list.size(), i + 12);
+				cemuLog_log(LogType::Force, "setup survey: {} missing from {} ({}/{}): {}", name, lib, end, list.size(), fmt::join(list.begin() + i, list.begin() + end, ", "));
+			}
+		}
+		if (!notLoaded.empty())
+			cemuLog_log(LogType::Force, "setup survey: {}: not checked (Cemu registers these libraries only once a title loads them): {}", name, fmt::join(notLoaded, ", "));
+		if (!realLibs.empty())
+			cemuLog_log(LogType::Force, "setup survey: {}: not checked (real system library may be used): {}", name, fmt::join(realLibs, ", "));
+
+		// config items and setup-related strings
+		static const char* s_keywords[] = { "initial", "first_boot", "firstboot", "jump_to", "jumpto", "format", "eula", "setup",
+			"needs_return", "launch_settings", "factory" };
+		sint32 budget = 120;
+		std::vector<std::string> configItems;
+		ForEachRpxString(info, [&](const RpxSection& s, const std::string& str) {
+			if (IsConfigItemName(str))
+			{
+				configItems.emplace_back(str);
+				return true;
+			}
+			std::string lower = boost::to_lower_copy(str);
+			for (const char* kw : s_keywords)
+			{
+				if (lower.find(kw) != std::string::npos && str.size() <= 160)
+				{
+					cemuLog_log(LogType::Force, "setup survey: {} string ({}): \"{}\"", name, s.name, str);
+					budget--;
+					break;
+				}
+			}
+			return budget > 0;
+		});
+		if (budget <= 0)
+			cemuLog_log(LogType::Force, "setup survey: {}: more strings not logged", name);
+		for (size_t i = 0; i < configItems.size() && i < 240; i += 12)
+		{
+			size_t end = std::min(configItems.size(), i + 12);
+			cemuLog_log(LogType::Force, "setup survey: {} config items ({}/{}): {}", name, end, configItems.size(), fmt::join(configItems.begin() + i, configItems.begin() + end, ", "));
+		}
+	}
+
+	void SurveySetupTitles()
+	{
+		static std::atomic_bool s_done = false;
+		if (s_done.exchange(true))
+			return;
+		cemuLog_log(LogType::Force, "------- setup survey -------");
+		cemuLog_log(LogType::Force, "setup survey: imports Cemu doesn't implement, and config item names, of the titles that run first-time setup");
+		SurveySetupTitle("Wii U Menu", { 0x10040000, 0x10040100, 0x10040200 });
+		SurveySetupTitle("System Settings", { 0x10047000, 0x10047100, 0x10047200 });
+		SurveySetupTitle("Mii Maker", { 0x1004A000, 0x1004A100, 0x1004A200 });
+		SurveySetupTitle("Parental Controls", { 0x10048000, 0x10048100, 0x10048200 });
+		cemuLog_log(LogType::Force, "----------------------------");
+	}
+
 	/* first-time setup: a console whose cafe.initial_launch is 0xFF (after a format) runs first-time setup instead of
 	   the Wii U Menu. That is the System Manager phase; until then the Wii U Menu is launched */
 	static bool NeedsInitialSetup(const BootConfig& cfg)
@@ -462,7 +681,10 @@ namespace CafeBoot
 
 	static std::optional<TitleId> LaunchInitialSetup(const BootConfig& cfg)
 	{
-		cemuLog_log(LogType::Force, "boot: cafe.initial_launch is 0x{:x}: a console would run first-time setup; not supported yet, launching the default title", *cfg.initialLaunch);
+		if (SetupSandbox::IsActive())
+			cemuLog_log(LogType::Force, "boot: cafe.initial_launch is 0x{:x} (setup sandbox): starting the boot sequence as usual, the Wii U Menu decides what to run", *cfg.initialLaunch);
+		else
+			cemuLog_log(LogType::Force, "boot: cafe.initial_launch is 0x{:x}: a console would run first-time setup; not supported yet outside the setup sandbox (File > Test first-time setup), launching the default title", *cfg.initialLaunch);
 		return std::nullopt;
 	}
 
@@ -529,6 +751,8 @@ namespace CafeBoot
 	{
 		CafeTitleList::WaitForMandatoryScan();
 		cemuLog_log(LogType::Force, "------- Launch Cafe OS -------");
+		if (SetupSandbox::IsActive())
+			cemuLog_log(LogType::Force, "boot: SETUP SANDBOX {} (copy of {})", _pathToUtf8(SetupSandbox::GetMlcPath()), _pathToUtf8(SetupSandbox::GetSourcePath()));
 		s_bootDefaultTitle = 0;
 		BootResult result;
 		auto defaultTitle = FindDefaultTitle();
