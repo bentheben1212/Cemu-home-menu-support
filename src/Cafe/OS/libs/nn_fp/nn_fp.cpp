@@ -210,6 +210,8 @@ namespace nn
 					// copy output from temporary output buffers to the original addresses
 					for(uint8 i=0; i<m_numVecOut; i++)
 					{
+						if (!m_vecOriginalAddress[GetVecOutIndex(i)])
+							continue; // optional output the caller didn't ask for
 						uint32 vecOffset = (uint32)m_vec[GetVecOutIndex(i)].baseVirt.GetMPTR() - (uint32)m_vec[0].baseVirt.GetMPTR();
 						memcpy(m_vecOriginalAddress[GetVecOutIndex(i)].GetPtr(), (uint8be*)m_dataBuffer.GetPtr() + vecOffset, m_vec[GetVecOutIndex(i)].size);
 					}
@@ -666,6 +668,19 @@ namespace nn
 			return ipcCtx->SubmitAsync(std::move(ipcCtx), funcPtr, customParam);
 		}
 
+		// natMapping/natFiltering: 1 = endpoint/port-independent, 2 = dependent. Third output: assumed to be the
+		// response time of the NAT check server in ms
+		nnResult DetectNatPropertiesAsync(uint8* natMapping, uint8* natFiltering, uint32be* rtt, void* funcPtr, void* customParam)
+		{
+			cemuLog_log(LogType::Force, "nn_fp: DetectNatPropertiesAsync(){}", g_fp.initCounter == 0 ? " - nn_fp not initialized, fails" : "");
+			FP_API_BASE();
+			auto ipcCtx = std::make_unique<FPIpcContext>(iosu::fpd::FPD_REQUEST_ID::DetectNatPropertiesAsync);
+			ipcCtx->AddOutput(natMapping, sizeof(uint8));
+			ipcCtx->AddOutput(natFiltering, sizeof(uint8));
+			ipcCtx->AddOutput(rtt, sizeof(uint32be));
+			return ipcCtx->SubmitAsync(std::move(ipcCtx), funcPtr, customParam);
+		}
+
 		uint32 IsPreferenceValid()
 		{
 			FP_API_BASE_ZeroOnError();
@@ -876,6 +891,7 @@ namespace nn
 				cafeExportRegisterFunc(GetFriendRelationship, "nn_fp", "GetFriendRelationship__Q2_2nn2fpFPUcPCUiUi", LogType::NN_FP);
 				cafeExportRegisterFunc(IsJoinable, "nn_fp", "IsJoinable__Q2_2nn2fpFPCQ3_2nn2fp14FriendPresenceUL", LogType::NN_FP);
 
+				cafeExportRegisterFunc(DetectNatPropertiesAsync, "nn_fp", "DetectNatPropertiesAsync__Q2_2nn2fpFPUcT1PUiPFQ2_2nn6ResultPv_vPv", LogType::NN_FP);
 				cafeExportRegisterFunc(CheckSettingStatusAsync, "nn_fp", "CheckSettingStatusAsync__Q2_2nn2fpFPUcPFQ2_2nn6ResultPv_vPv", LogType::NN_FP);
 				cafeExportRegisterFunc(IsPreferenceValid, "nn_fp", "IsPreferenceValid__Q2_2nn2fpFv", LogType::NN_FP);
 				cafeExportRegisterFunc(UpdateCommentAsync, "nn_fp", "UpdateCommentAsync__Q2_2nn2fpFPCwPFQ2_2nn6ResultPv_vPv", LogType::NN_FP);

@@ -118,6 +118,12 @@ default on).
   line). Plain `Connect()` (games) only checks the host network. Error codes 103-1101 (no network), 103-1400 (no
   profile), 103-2004/103-2006 (test failed) are Cemu's choice, not confirmed.
 - Setting off: no profiles, connecting fails with 103-1101.
+- NAT detection (`nn_fp` `DetectNatPropertiesAsync`, after the connection test): a Cemu-internal FPD request (id
+  `0xCE01`) answers through the normal async IPC path with mapping 1 (endpoint-independent), filtering 2
+  (port-dependent) = NAT type B, third output assumed to be the response time (30 ms). The console probes
+  `nncs1/nncs2.app.nintendowifi.net` (UDP 10025/10125); Cemu doesn't. Fails cleanly when the connection is off.
+- `nsysnet` WD (Wi-Fi shim: `WDShimInit`, `WDOpen`, `WDScan`, ...) return 0 and write nothing (no access points); their
+  arguments are logged since the layouts are unknown.
 - System update checks (`nn_nim` `NeedsNetworkUpdate`) always report no update. Never download or install system
   titles into mlc01: firmware installation belongs to the System Manager phase and its own data folder.
 - Nintendo Network / Pretendo sign-in is out of scope here (last phase).

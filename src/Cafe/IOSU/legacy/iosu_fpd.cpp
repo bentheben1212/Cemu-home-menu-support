@@ -13,6 +13,8 @@
 #include "Common/socket.h"
 #include "Common/CafeString.h"
 
+bool nn_ac_IsEmulatedConnectionAvailable(); // nn_ac.cpp
+
 std::mutex g_friend_notification_mutex;
 std::vector< std::pair<std::string, int> > g_friend_notifications;
 
@@ -334,6 +336,7 @@ namespace iosu
 		static const auto FPResult_Ok = 0;
 		static const auto FPResult_InvalidIPCParam = BUILD_NN_RESULT(NN_RESULT_LEVEL_LVL6, NN_RESULT_MODULE_NN_FP, 0x680);
 		static const auto FPResult_RequestFailed = BUILD_NN_RESULT(NN_RESULT_LEVEL_FATAL, NN_RESULT_MODULE_NN_FP, 0); // figure out proper error code
+		static const auto FPResult_NatDetectionFailed = BUILD_NN_RESULT(NN_RESULT_LEVEL_STATUS, NN_RESULT_MODULE_NN_FP, 0x3400); // no connection
 		static const auto FPResult_Aborted = BUILD_NN_RESULT(NN_RESULT_LEVEL_STATUS, NN_RESULT_MODULE_NN_FP, 0x3480);
 		// account is not linked to a Nintendo Network ID. Shown as 101-0744 (FPD_NOT_NETWORK_ACCOUNT)
 		static const auto FPResult_NotNetworkAccount = BUILD_NN_RESULT(NN_RESULT_LEVEL_LVL6, NN_RESULT_MODULE_NN_FP, 744 << 7);
@@ -535,6 +538,8 @@ namespace iosu
 					return CallHandler_GetBasicInfoAsync(fpdClient, vecIn, numVecIn, vecOut, numVecOut);
 				case FPD_REQUEST_ID::CheckSettingStatusAsync:
 					return CallHandler_CheckSettingStatusAsync(fpdClient, vecIn, numVecIn, vecOut, numVecOut);
+				case FPD_REQUEST_ID::DetectNatPropertiesAsync:
+					return CallHandler_DetectNatPropertiesAsync(fpdClient, vecIn, numVecIn, vecOut, numVecOut);
 				case FPD_REQUEST_ID::IsPreferenceValid:
 					return CallHandler_IsPreferenceValid(fpdClient, vecIn, numVecIn, vecOut, numVecOut);
 				case FPD_REQUEST_ID::GetRequestBlockSettingAsync:
@@ -1368,6 +1373,35 @@ namespace iosu
 				ServiceCallAsyncRespond(cmd, r);
 				cemuLog_log(LogType::Force, "CheckSettingStatusAsync is todo");
 
+				return FPResult_Ok;
+			}
+
+			// NAT detection (System Settings' connection test, games before P2P). The console probes
+			// nncs1/nncs2.app.nintendowifi.net over UDP; Cemu reports a typical home router instead:
+			// endpoint-independent mapping (1) and port-dependent filtering (2), i.e. NAT type B
+			nnResult CallHandler_DetectNatPropertiesAsync(FPDClient* fpdClient, IPCIoctlVector* vecIn, uint32 numVecIn, IPCIoctlVector* vecOut, uint32 numVecOut)
+			{
+				if (numVecIn != 0 || numVecOut != 3)
+					return FPResult_InvalidIPCParam;
+				IPCCommandBody* cmd = ServiceCallDelayCurrentResponse();
+				if (!nn_ac_IsEmulatedConnectionAvailable())
+				{
+					cemuLog_log(LogType::Force, "nn_fp: DetectNatPropertiesAsync -> failed, no internet connection (emulated connection off or no host network)");
+					ServiceCallAsyncRespond(cmd, FPResult_NatDetectionFailed);
+					return FPResult_Ok;
+				}
+				const uint8 natMapping = 1; // endpoint-independent mapping
+				const uint8 natFiltering = 2; // port-dependent filtering
+				const uint32 rttMs = 30; // response time of the NAT check server (assumed)
+				nnResult r = FPResult_Ok;
+				if (vecOut[0].basePhys && vecOut[0].size >= 1)
+					*(uint8*)vecOut[0].basePhys.GetPtr() = natMapping;
+				if (vecOut[1].basePhys && vecOut[1].size >= 1)
+					*(uint8*)vecOut[1].basePhys.GetPtr() = natFiltering;
+				if (vecOut[2].basePhys && vecOut[2].size >= 4)
+					*(uint32be*)vecOut[2].basePhys.GetPtr() = rttMs;
+				cemuLog_log(LogType::Force, "nn_fp: DetectNatPropertiesAsync -> success, NAT mapping {} (endpoint-independent), filtering {} (port-dependent), NAT type B, {} ms", natMapping, natFiltering, rttMs);
+				ServiceCallAsyncRespond(cmd, r);
 				return FPResult_Ok;
 			}
 

@@ -2191,6 +2191,21 @@ namespace nsysnet
 		osLib_returnFromFunction(hCPU, NSSL_OK);
 	}
 
+	template<int TIndex>
+	void export_WDStub(PPCInterpreter_t* hCPU)
+	{
+		static constexpr const char* s_names[] = { "WDShimInit", "WDOpen", "WDClose", "WDScan", "WDScanAsync", "WDSortByRSSI", "WDAnalyzeScanResults", "WDGetLinkStatus" };
+		static std::atomic<uint32> s_logCount{0};
+		if (s_logCount.fetch_add(1) < 8)
+		{
+			if constexpr (TIndex == 3 || TIndex == 4 || TIndex == 6)
+				cemuLog_log(LogType::Force, "nsysnet: {}(0x{:08x}, 0x{:08x}, 0x{:08x}, 0x{:08x}) -> 0, no Wi-Fi access points found (emulated connection is wired)", s_names[TIndex], hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5], hCPU->gpr[6]);
+			else
+				cemuLog_log(LogType::Force, "nsysnet: {}(0x{:08x}, 0x{:08x}) -> 0", s_names[TIndex], hCPU->gpr[3], hCPU->gpr[4]);
+		}
+		osLib_returnFromFunction(hCPU, 0);
+	}
+
 	void export_NSSLExportInternalClientCertificate(PPCInterpreter_t* hCPU)
 	{
 		ppcDefineParamU32(serverCertId, 0);
@@ -2346,6 +2361,18 @@ namespace nsysnet
 
 			osLib_addFunction("nsysnet", "NSSLExportInternalServerCertificate", nsysnet::export_NSSLExportInternalServerCertificate);
 			osLib_addFunction("nsysnet", "NSSLExportInternalClientCertificate", nsysnet::export_NSSLExportInternalClientCertificate);
+
+			// WD (Wi-Fi driver shim, used by System Settings' access point scan). Cemu's emulated connection is wired,
+			// so there is no Wi-Fi: every call succeeds and a scan finds no access points. The parameters are logged
+			// (layouts unknown) and no output is written.
+			osLib_addFunction("nsysnet", "WDShimInit", nsysnet::export_WDStub<0>);
+			osLib_addFunction("nsysnet", "WDOpen", nsysnet::export_WDStub<1>);
+			osLib_addFunction("nsysnet", "WDClose", nsysnet::export_WDStub<2>);
+			osLib_addFunction("nsysnet", "WDScan", nsysnet::export_WDStub<3>);
+			osLib_addFunction("nsysnet", "WDScanAsync", nsysnet::export_WDStub<4>);
+			osLib_addFunction("nsysnet", "WDSortByRSSI", nsysnet::export_WDStub<5>);
+			osLib_addFunction("nsysnet", "WDAnalyzeScanResults", nsysnet::export_WDStub<6>);
+			osLib_addFunction("nsysnet", "WDGetLinkStatus", nsysnet::export_WDStub<7>);
 		};
 	}s_COSnsysnetModule;
 

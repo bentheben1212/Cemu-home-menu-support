@@ -1367,6 +1367,12 @@ namespace nn_ac
 	}
 }
 
+// used by other HLE modules (nn_fp NAT detection, nsysnet WD): emulated connection on and the host has a network
+bool nn_ac_IsEmulatedConnectionAvailable()
+{
+	return nn_ac::IsConnectedNow();
+}
+
 void nnAc_load()
 {
 }

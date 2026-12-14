@@ -271,6 +271,8 @@ namespace iosu
 			SetLedEventMask = 0x9D0B,
 			SetNotificationMask = 0x15ff5,
 			GetNotificationAsync = 0x15FF6,
+			// Cemu-internal id (the console's id for this request is unknown; only Cemu's HLE nn_fp sends it)
+			DetectNatPropertiesAsync = 0xCE01,
 		};
 
 		using FriendPID = uint32;
