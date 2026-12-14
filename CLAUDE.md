@@ -82,16 +82,21 @@ current title and starts the next, like the console's launcher.
   While System Settings runs with jump_to 0x66 in the sandbox, FSA removes/renames are skipped and logged (format dry
   run). The real format comes later, sandbox only.
 - First user: Mii Maker has `WiiuSetupScene` / `AccountSetupScene` / `SetUpProfileScene`.
-- Sandbox with an empty `usr/save/system/act`: Cemu's placeholder account stays in memory (not saved), and IOSU ACT
-  reports 0 accounts, default slot 0 and no loaded account, like a formatted console.
+- Console states: at 255 the console still has its accounts and saves (Delete All Content only sets 255 and reboots;
+  System Settings 0x66 erases on the next boot). 0 and 1 come after the format (no accounts, no saves).
+- Zero accounts (sandbox with an empty `usr/save/system/act`): Cemu's placeholder account stays in memory (not saved);
+  IOSU ACT reports 0 accounts, default slot 0, `GetSlotNo` 0 for every title, no slot occupied, and requests for slot 0
+  or the current slot return ACCOUNT_NOT_LOADED (102-1011, 0xA071F980). Other invalid slots: ACCOUNT_NOT_FOUND
+  (102-1001, 0xA071F480). Normal mode (real mlc01) keeps slot 1 = Cemu's account.
 - Setup survey (`CafeBoot::SurveySetupTitles`, `setup survey:` lines): imports of the menu, System Settings, Mii Maker
   and Parental Controls that Cemu doesn't implement, plus config item names. Libraries Cemu registers only when mapped
   are listed as "not checked".
-- **Setup sandbox** (`SetupSandbox.cpp`, File > Test first-time setup): a copy of `sys/` of mlc01 in the fork's data folder
-  (`~/.local/share/Cemu-CafeOS/setup-sandbox/mlc01`, own title list cache, snapshot of `sys/config`, no `usr/`). "Start
+- **Setup sandbox** (`SetupSandbox.cpp`, File > Test first-time setup): a copy of `sys/` and the system saves with the
+  accounts (`usr/save/system`, `usr/save/00050010`, `usr/save/00050030`; no games) of mlc01 in the fork's data folder
+  (`~/.local/share/Cemu-CafeOS/setup-sandbox/mlc01`, own title list cache, snapshot of `sys/config` and `usr/`). "Start
   setup" restarts Cemu with `--mlc <sandbox>` and launches Cafe OS. `SetupSandbox::GuardWrite` refuses host writes
   outside the sandbox (FSA, UC config, accounts, Mii images, connection profiles) with `sandbox: blocked write` lines.
-  Reset sets `initial_launch` (255/0/1/2) and can restore `sys/config` and empty `usr/`. The real mlc01 is never
+  Reset sets `initial_launch` (255/0/1/2), can restore the snapshot first, and empties `usr/` for 0 and 1. The real mlc01 is never
   written by setup work.
 - Settings: "Fast boot to Wii U Menu" (skips the sequence), "Show system titles in game list" (default off; system
   titles `0005001x`/`00050030` are hidden, the "Launch Cafe OS" entry shows when the Wii U Menu is installed).

@@ -25,7 +25,7 @@ SetupSandboxDialog::SetupSandboxDialog(wxWindow* parent)
 
 	auto* intro = new wxStaticText(this, wxID_ANY,
 		_("First-time setup runs on a copy of mlc01 (the setup sandbox), never on your real mlc01.\n"
-		  "The copy holds sys/ (system titles and sys/config). Accounts, games and save data are not copied.\n"
+		  "The copy holds sys/ (system titles, sys/config) and the system saves with the accounts. Games and their saves are not copied.\n"
 		  "While Cemu runs on the sandbox, writes outside it are refused."));
 	sizer->Add(intro, 0, wxALL, 10);
 
@@ -45,9 +45,9 @@ SetupSandboxDialog::SetupSandboxDialog(wxWindow* parent)
 	auto* resetSizer = new wxBoxSizer(wxHORIZONTAL);
 	resetSizer->Add(new wxStaticText(this, wxID_ANY, _("cafe.initial_launch:")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5);
 	m_initialLaunch = new wxChoice(this, wxID_ANY);
-	m_initialLaunch->Append(_("255 (after Delete All Content)"));
-	m_initialLaunch->Append(_("0 (initial setup)"));
-	m_initialLaunch->Append(_("1 (account setup)"));
+	m_initialLaunch->Append(_("255 (format pending, keeps accounts)"));
+	m_initialLaunch->Append(_("0 (initial setup, no accounts)"));
+	m_initialLaunch->Append(_("1 (account setup, no accounts)"));
 	m_initialLaunch->Append(_("2 (normal boot)"));
 	m_initialLaunch->SetSelection(0);
 	resetSizer->Add(m_initialLaunch, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5);
@@ -55,7 +55,7 @@ SetupSandboxDialog::SetupSandboxDialog(wxWindow* parent)
 	resetSizer->Add(m_reset, 0, wxALIGN_CENTER_VERTICAL);
 	sizer->Add(resetSizer, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
 
-	m_restoreSnapshot = new wxCheckBox(this, wxID_ANY, _("Also restore sys/config to the copy and empty usr/ (accounts and saves), like a format"));
+	m_restoreSnapshot = new wxCheckBox(this, wxID_ANY, _("Restore sys/config, accounts and saves to the copied state first"));
 	m_restoreSnapshot->SetValue(true);
 	sizer->Add(m_restoreSnapshot, 0, wxLEFT | wxRIGHT | wxBOTTOM, 10);
 
@@ -108,12 +108,12 @@ void SetupSandboxDialog::OnCreate(wxCommandEvent& event)
 {
 	const fs::path realMlc = ActiveSettings::GetMlcPath();
 	SetupSandbox::CopyEstimate estimate = SetupSandbox::EstimateCopy(realMlc);
-	wxString question = formatWxString(_("Copy sys/ of\n{}\ninto the setup sandbox?\n\n{} files, {} MB. Your mlc01 is only read.{}"),
+	wxString question = formatWxString(_("Copy sys/ and the system saves (with the accounts) of\n{}\ninto the setup sandbox?\n\n{} files, {} MB. Your mlc01 is only read.{}"),
 		_pathToUtf8(realMlc), estimate.files, estimate.bytes / (1024 * 1024),
 		SetupSandbox::Exists() ? "\n\nThe current sandbox is replaced." : "");
 	if (wxMessageBox(question, _("Test first-time setup"), wxYES_NO | wxICON_QUESTION, this) != wxYES)
 		return;
-	wxProgressDialog progressDialog(_("Test first-time setup"), _("Copying sys/ into the setup sandbox..."), 1000, this,
+	wxProgressDialog progressDialog(_("Test first-time setup"), _("Copying into the setup sandbox..."), 1000, this,
 		wxPD_APP_MODAL | wxPD_CAN_ABORT | wxPD_AUTO_HIDE | wxPD_ELAPSED_TIME | wxPD_REMAINING_TIME);
 	std::string error;
 	bool ok = SetupSandbox::Create(realMlc, [&](uint64 done, uint64 total) {

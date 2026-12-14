@@ -190,7 +190,8 @@ void nnActExport_GetNumOfAccounts(PPCInterpreter_t* hCPU)
 {
 	cemuLog_logDebug(LogType::Force, "nn_act.GetNumOfAccounts()");
 	uint8 count = iosu::act::GetNumOfAccounts();
-	osLib_returnFromFunction(hCPU, count != 0 ? count : numAccounts); // account count
+	// 0 is a real answer once the accounts are loaded (setup sandbox with no accounts, like a formatted console)
+	osLib_returnFromFunction(hCPU, (count != 0 || iosuAct_isAccountDataLoaded()) ? count : numAccounts); // account count
 }
 
 void nnActExport_IsSlotOccupied(PPCInterpreter_t* hCPU)
@@ -612,6 +613,12 @@ void nnActExport_GetSlotNo(PPCInterpreter_t* hCPU)
 	// Menu, still see the last account: they stop themselves on slot 0
 	const uint64 titleId = CafeSystem::GetForegroundTitleId();
 	const bool isWiiUMenu = (titleId >> 32) == 0x00050010 && ((uint32)titleId & 0xFFFF00FF) == 0x10040000;
+	if (iosuAct_isAccountDataLoaded() && iosu::act::GetNumOfAccounts() == 0)
+	{
+		cemuLog_log(LogType::Force, "nn_act.GetSlotNo() -> 0 (no accounts)");
+		osLib_returnFromFunction(hCPU, 0);
+		return;
+	}
 	if (iosu::act::IsAccountUnloaded() && isWiiUMenu)
 	{
 		cemuLog_log(LogType::Force, "nn_act.GetSlotNo() -> 0 (account unloaded)");

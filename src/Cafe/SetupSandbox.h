@@ -3,8 +3,9 @@
 // Setup sandbox: a copy of mlc01 for testing the console's first-time setup without touching the real mlc01.
 //
 // The sandbox lives in the fork's own data folder (Linux: ~/.local/share/Cemu-CafeOS/setup-sandbox/):
-//   mlc01/                    the copy: sys/ of the real mlc01 (system titles and sys/config), empty usr/
-//   snapshot/sys/config/      sys/config as copied, for "reset to first-time setup"
+//   mlc01/                    the copy: sys/ of the real mlc01 (system titles, sys/config) and the system saves with the
+//                             accounts (usr/save/system, usr/save/00050010, usr/save/00050030). No games
+//   snapshot/                 sys/config and usr/ as copied, for "reset to first-time setup"
 //   sandbox.txt               where the copy came from
 // Cemu runs on the sandbox when it is started with --mlc <sandbox>/mlc01 ("Start setup" restarts Cemu that way). In
 // that mode every host write Cemu makes for the guest (FSA, UC config, accounts, Mii images, connection profiles)
@@ -36,13 +37,13 @@ namespace SetupSandbox
 	};
 	CopyEstimate EstimateCopy(const fs::path& realMlc);
 
-	// copies sys/ of realMlc into a new sandbox (an existing one is deleted first). progress returns false to cancel
+	// copies sys/ and the system saves of realMlc into a new sandbox (an existing one is deleted first). progress returns false to cancel
 	bool Create(const fs::path& realMlc, const std::function<bool(uint64 bytesDone, uint64 bytesTotal)>& progress, std::string& errorOut);
 
 	// cafe.initial_launch value in the sandbox's cafe.xml, nullopt if not set
 	std::optional<uint32> GetInitialLaunch();
-	// restoreSnapshot: sys/config back to the copy's state and the sandbox's accounts (usr/save/system/act) removed.
-	// Then cafe.initial_launch = initialLaunch
+	// restoreSnapshot: sys/config and usr/ back to the copied state. initialLaunch 0 or 1 (after the format) also
+	// empties usr/ (no accounts, no saves). Then cafe.initial_launch = initialLaunch
 	bool Reset(uint32 initialLaunch, bool restoreSnapshot, std::string& errorOut);
 	bool Delete(std::string& errorOut);
 

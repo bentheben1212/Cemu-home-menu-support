@@ -126,7 +126,9 @@ namespace SetupSandbox
 
 	/* create */
 
-	static const char* s_sourceDirs[] = { "sys" };
+	// sys/ (system titles, sys/config) and the system's save data with the accounts: the state of a console before
+	// Delete All Content's format. Games (usr/title) and their saves are not copied
+	static const char* s_sourceDirs[] = { "sys", "usr/save/system", "usr/save/00050010", "usr/save/00050030" };
 
 	CopyEstimate EstimateCopy(const fs::path& realMlc)
 	{
@@ -287,8 +289,11 @@ namespace SetupSandbox
 			errorOut = fmt::format("Can't rename {}: {}", _pathToUtf8(tmpMlc), ec.message());
 			return false;
 		}
+		// snapshot of what setup changes: sys/config and the copied saves
 		uint64 snapDone = 0;
 		if (fs::is_directory(GetMlcPath() / "sys/config", ec) && !_CopyTree(GetMlcPath() / "sys/config", GetSnapshotConfigPath(), snapDone, 0, nullptr, errorOut))
+			return false;
+		if (fs::is_directory(GetMlcPath() / "usr", ec) && !_CopyTree(GetMlcPath() / "usr", GetRoot() / "snapshot" / "usr", snapDone, 0, nullptr, errorOut))
 			return false;
 		std::ofstream info(GetInfoPath(), std::ios::trunc);
 		info << "source=" << _pathToUtf8(src) << "\n";
@@ -367,6 +372,7 @@ namespace SetupSandbox
 			return false;
 		}
 		std::error_code ec;
+		fs::path usr = GetMlcPath() / "usr";
 		if (restoreSnapshot)
 		{
 			if (!fs::is_directory(GetSnapshotConfigPath(), ec))
@@ -380,15 +386,25 @@ namespace SetupSandbox
 			uint64 done = 0;
 			if (!_CopyTree(GetSnapshotConfigPath(), config, done, 0, nullptr, errorOut))
 				return false;
-			// like a format: no accounts, no system or title save data
-			fs::path usr = GetMlcPath() / "usr";
+			// accounts and saves as copied
+			if (fs::exists(usr, ec) && !_RemoveInsideRoot(usr, errorOut))
+				return false;
+			if (fs::is_directory(GetRoot() / "snapshot" / "usr", ec) && !_CopyTree(GetRoot() / "snapshot" / "usr", usr, done, 0, nullptr, errorOut))
+				return false;
+			_CreateEmptyUsr(GetMlcPath());
+		}
+		// 0 and 1 come after the format: no accounts, no saves
+		const bool formatted = initialLaunch == 0 || initialLaunch == 1;
+		if (formatted)
+		{
 			if (fs::exists(usr, ec) && !_RemoveInsideRoot(usr, errorOut))
 				return false;
 			_CreateEmptyUsr(GetMlcPath());
 		}
 		if (!_SetInitialLaunch(initialLaunch, errorOut))
 			return false;
-		cemuLog_log(LogType::Force, "SETUP SANDBOX: reset{}, cafe.initial_launch = {}", restoreSnapshot ? " (sys/config restored, usr emptied)" : "", initialLaunch);
+		cemuLog_log(LogType::Force, "SETUP SANDBOX: reset{}{}, cafe.initial_launch = {}", restoreSnapshot ? " (sys/config and saves restored)" : "",
+			formatted ? " (usr emptied, like after the format)" : "", initialLaunch);
 		return true;
 	}
 

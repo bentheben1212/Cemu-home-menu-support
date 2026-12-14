@@ -84,6 +84,9 @@ struct actAccountData_t
 actAccountData_t _actAccountData[IOSU_ACT_ACCOUNT_MAX_COUNT] = {};
 bool _actAccountDataInitialized = false;
 static uint8 s_actNumAccounts = 0;
+
+// slot index (0-based) that holds an account
+static bool _actIndexValid(sint32 index);
 static std::atomic<uint8> s_actCurrentSlot = 1; // set by LoadConsoleAccount. Slot 1 is the account selected in Cemu
 static std::atomic<bool> s_actAccountUnloaded = false; // set by UnloadConsoleAccount until the next LoadConsoleAccount
 static std::atomic<uint8> s_actDefaultSlot = 1;
@@ -236,6 +239,11 @@ void iosuAct_loadAccounts()
 		cemuLog_log(LogType::Force, "IOSU_ACT: account {:08x} in slot {}", _actAccountData[i].persistentId, i + 1);
 	
 	_actAccountDataInitialized = true;
+}
+
+static bool _actIndexValid(sint32 index)
+{
+	return index >= 0 && index < IOSU_ACT_ACCOUNT_MAX_COUNT && _actAccountData[index].isValid;
 }
 
 bool iosuAct_isAccountDataLoaded()
@@ -569,7 +577,7 @@ namespace iosu
 		bool getPrincipalId(uint8 slot, uint32* principalId)
 		{
 			sint32 accountIndex = iosuAct_getAccountIndexBySlot(slot);
-			if (_actAccountData[accountIndex].isValid == false)
+			if (!_actIndexValid(accountIndex))
 			{
 				*principalId = 0;
 				return false;
@@ -581,7 +589,7 @@ namespace iosu
 		bool getAccountId(uint8 slot, char* accountId)
 		{
 			sint32 accountIndex = iosuAct_getAccountIndexBySlot(slot);
-			if (_actAccountData[accountIndex].isValid == false)
+			if (!_actIndexValid(accountIndex))
 			{
 				*accountId = '\0';
 				return false;
@@ -594,7 +602,7 @@ namespace iosu
 		std::string getAccountId2(uint8 slot)
 		{
 			sint32 accountIndex = iosuAct_getAccountIndexBySlot(slot);
-			if (_actAccountData[accountIndex].isValid == false)
+			if (!_actIndexValid(accountIndex))
 				return {};
 			return {_actAccountData[accountIndex].accountId};
 		}
@@ -602,7 +610,7 @@ namespace iosu
 		bool getMii(uint8 slot, FFLData_t* fflData)
 		{
 			sint32 accountIndex = iosuAct_getAccountIndexBySlot(slot);
-			if (_actAccountData[accountIndex].isValid == false)
+			if (!_actIndexValid(accountIndex))
 			{
 				return false;
 			}
@@ -614,7 +622,7 @@ namespace iosu
 		bool getScreenname(uint8 slot, uint16 screenname[ACT_NICKNAME_LENGTH])
 		{
 			sint32 accountIndex = iosuAct_getAccountIndexBySlot(slot);
-			if (_actAccountData[accountIndex].isValid == false)
+			if (!_actIndexValid(accountIndex))
 			{
 				screenname[0] = '\0';
 				return false;
@@ -629,7 +637,7 @@ namespace iosu
 		bool getCountryIndex(uint8 slot, uint32* countryIndex)
 		{
 			sint32 accountIndex = iosuAct_getAccountIndexBySlot(slot);
-			if (_actAccountData[accountIndex].isValid == false)
+			if (!_actIndexValid(accountIndex))
 			{
 				*countryIndex = 0;
 				return false;
@@ -641,7 +649,7 @@ namespace iosu
 		bool GetPersistentId(uint8 slot, uint32* persistentId)
 		{
 			sint32 accountIndex = iosuAct_getAccountIndexBySlot(slot);
-			if(!_actAccountData[accountIndex].isValid)
+			if (!_actIndexValid(accountIndex))
 			{
 				*persistentId = 0;
 				return false;
@@ -1183,8 +1191,26 @@ typedef struct
 #define ACT_SUBCMD_GET_TRANSFERABLE_ID		4
 #define ACT_SUBCMD_INITIALIZE				0x14
 
+// slot 0, or the current slot while no account is loaded (no accounts at all): "account not loaded" (102-1011)
+static const auto ACTResult_AccountNotLoaded = BUILD_NN_RESULT(NN_RESULT_LEVEL_STATUS, NN_RESULT_MODULE_NN_ACT, 1011 * 128); // 0xA071F980
+static bool _actIsNotLoadedRequest(uint8 slot)
+{
+	return slot == 0 || ((slot == iosu::act::ACT_SLOT_CURRENT || slot == 0xFF) && s_actNumAccounts == 0);
+}
+
 #define _cancelIfAccountDoesNotExist() \
-if (_actAccountData[accountIndex].isValid == false) \
+if (_actIsNotLoadedRequest(actCemuRequest->accountSlot)) \
+{ \
+	ioctlReturnValue = 0; \
+	cemuLog_log(LogType::Force, "IOSU_ACT: request {} for slot {}: no account loaded", actCemuRequest->requestCode, actCemuRequest->accountSlot); \
+	actCemuRequest->setACTReturnCode(ACTResult_AccountNotLoaded); \
+	actCemuRequest->resultU64.u64 = 0; \
+	if (actCemuRequest->requestCode == IOSU_ARC_ACCOUNT_ID || actCemuRequest->requestCode == IOSU_ARC_COUNTRY || actCemuRequest->requestCode == IOSU_ARC_TIMEZONEID) \
+		actCemuRequest->resultString.strBuffer[0] = '\0'; \
+	iosuIoctl_completeRequest(ioQueueEntry, ioctlReturnValue); \
+	continue; \
+} \
+if (accountIndex < 0 || accountIndex >= IOSU_ACT_ACCOUNT_MAX_COUNT || _actAccountData[accountIndex].isValid == false) \
 { \
 	/* account does not exist*/  \
 	ioctlReturnValue = 0; \
