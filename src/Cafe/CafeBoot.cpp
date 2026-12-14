@@ -8,6 +8,7 @@
 #include "Cafe/SetupSandbox.h"
 #include "Cafe/OS/common/OSCommon.h"
 #include "config/SystemLibraries.h"
+#include "Cafe/IOSU/legacy/iosu_act.h"
 #include <pugixml.hpp>
 #include <boost/algorithm/string.hpp>
 
@@ -166,7 +167,7 @@ namespace CafeBoot
 		cfg.fastBoot = ReadUInt(cafe.child("fast_boot"));
 		cfg.eco = ReadUInt(cafe.child("eco"));
 		if (!cfg.hasCafeXml)
-			cemuLog_log(LogType::Force, "boot: no mlc01/sys/config/cafe.xml, Cemu's defaults apply (initial_launch 2, fast_boot 0, eco 0)");
+			cemuLog_log(LogType::Force, "boot: no mlc01/sys/config/cafe.xml, Cemu's defaults apply (initial_launch {}, fast_boot 0, eco 0)", SetupSandbox::IsActive() ? "0 on the setup sandbox (after the format)" : "2");
 		for (const char* item : { "initial_launch", "fast_boot", "eco", "version", "eula_agree", "eula_version", "language", "cntry_reg" })
 		{
 			pugi::xml_node n = cafe.child(item);
@@ -747,10 +748,34 @@ namespace CafeBoot
 		}
 	}
 
+	static std::function<void()> s_rebootHandler;
+	static std::atomic_bool s_rebootPending = false;
+
+	void SetRebootHandler(std::function<void()> handler)
+	{
+		s_rebootHandler = std::move(handler);
+	}
+
+	void RequestReboot(std::string_view reason)
+	{
+		if (s_rebootPending.exchange(true))
+			return;
+		if (!s_rebootHandler)
+		{
+			cemuLog_log(LogType::Force, "boot: {}: restart requested, but no handler is registered", reason);
+			s_rebootPending = false;
+			return;
+		}
+		cemuLog_log(LogType::Force, "boot: {}: restarting Cafe OS (like the next power-on)", reason);
+		s_rebootHandler();
+	}
+
 	BootResult PrepareBoot()
 	{
 		CafeTitleList::WaitForMandatoryScan();
+		s_rebootPending = false;
 		cemuLog_log(LogType::Force, "------- Launch Cafe OS -------");
+		iosuAct_reloadAccounts(); // like IOSU starting: a format may have removed the accounts
 		if (SetupSandbox::IsActive())
 			cemuLog_log(LogType::Force, "boot: SETUP SANDBOX {} (copy of {})", _pathToUtf8(SetupSandbox::GetMlcPath()), _pathToUtf8(SetupSandbox::GetSourcePath()));
 		s_bootDefaultTitle = 0;

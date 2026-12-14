@@ -175,6 +175,7 @@ wxDEFINE_EVENT(wxEVT_REQUEST_GAMELIST_REFRESH, wxCommandEvent);
 wxDEFINE_EVENT(wxEVT_LAUNCH_GAME, wxLaunchGameEvent);
 wxDEFINE_EVENT(wxEVT_REQUEST_RECREATE_CANVAS, wxCommandEvent);
 wxDEFINE_EVENT(wxEVT_REQUEST_GAME_EXIT, wxCommandEvent);
+wxDEFINE_EVENT(wxEVT_REQUEST_CAFE_REBOOT, wxCommandEvent);
 
 wxBEGIN_EVENT_TABLE(MainWindow, wxFrame)
 EVT_TIMER(MAINFRAME_ID_TIMER1, MainWindow::OnTimer)
@@ -262,6 +263,7 @@ EVT_COMMAND(wxID_ANY, wxEVT_ACCOUNTLIST_REFRESH, MainWindow::OnAccountListRefres
 EVT_COMMAND(wxID_ANY, wxEVT_SET_WINDOW_TITLE, MainWindow::OnSetWindowTitle)
 EVT_COMMAND(wxID_ANY, wxEVT_REQUEST_RECREATE_CANVAS, MainWindow::OnRequestRecreateCanvas)
 EVT_COMMAND(wxID_ANY, wxEVT_REQUEST_GAME_EXIT, MainWindow::OnRequestGameExit)
+EVT_COMMAND(wxID_ANY, wxEVT_REQUEST_CAFE_REBOOT, MainWindow::OnRequestCafeReboot)
 
 wxEND_EVENT_TABLE()
 
@@ -322,6 +324,11 @@ MainWindow::MainWindow()
 	g_window_info.window_main = initHandleContextFromWxWidgetsWindow(this);
 	g_mainFrame = this;
 	CafeSystem::SetImplementation(this);
+	// power off / restart from the software (IM_SetDeviceStateEx, e.g. after the format): boot Cafe OS again
+	CafeBoot::SetRebootHandler([]() {
+		if (g_mainFrame)
+			wxQueueEvent(g_mainFrame, new wxCommandEvent(wxEVT_REQUEST_CAFE_REBOOT));
+	});
 
 	RecreateMenu();
 	SetClientSize(1280, 720);
@@ -2606,6 +2613,16 @@ void MainWindow::OnRequestGameExit(wxCommandEvent& event)
 	{
 		EndEmulation();
 	}
+}
+
+// the software powered the console off or restarted it: end the running title and boot Cafe OS again from root, like
+// the next power-on (same mlc01, so the setup sandbox stays in use)
+void MainWindow::OnRequestCafeReboot(wxCommandEvent& event)
+{
+	cemuLog_log(LogType::Force, "------- Power off / restart: ending the running software, booting Cafe OS again -------");
+	if (m_game_launched)
+		EndEmulation();
+	CallAfter([this]() { LaunchCafeOS(); });
 }
 
 bool MainWindow::FullscreenEnabled() const

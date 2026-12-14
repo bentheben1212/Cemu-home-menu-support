@@ -52,6 +52,14 @@ namespace SetupSandbox
 	void SetFormatDryRun(bool enabled);
 	bool IsFormatDryRun();
 
+	// the format of Delete All Content, only on the sandbox (false and nothing deleted otherwise). FormatUserData
+	// empties mlc01/usr except exceptions (paths relative to mlc01, e.g. usr/save/00050010/10047100) and logs every
+	// file and folder it removes. DeleteConfigGroup removes sys/config/<group>.xml
+	bool FormatUserData(const std::vector<fs::path>& exceptions);
+	bool DeleteConfigGroup(std::string_view group);
+	// files with this name in the sandbox's sys/ and usr/ (e.g. MCP's exceptions.txt)
+	std::vector<fs::path> FindFilesNamed(std::string_view fileName);
+
 	// one-shot marker: the next start on the sandbox launches Cafe OS by itself ("Start setup")
 	void SetAutostart();
 	bool ConsumeAutostart();

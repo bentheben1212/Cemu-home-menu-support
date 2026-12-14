@@ -145,3 +145,4 @@ struct iosuActCemuRequest_t
 uint32 iosuAct_getAccountIdOfCurrentAccount();
 
 bool iosuAct_isAccountDataLoaded();
+void iosuAct_reloadAccounts(); // re-reads mlc01/usr/save/system/act (a boot)

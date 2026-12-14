@@ -435,6 +435,131 @@ namespace SetupSandbox
 		return s_formatDryRun && IsActive();
 	}
 
+	/* the format (Delete All Content, run by System Settings at jump_to 0x66), only on the sandbox */
+
+	static uint32 s_formatRemovedCount = 0;
+
+	// logs path and everything below it (files and folders), relative to mlc01
+	static void _LogRemoval(const fs::path& path, const fs::path& mlc)
+	{
+		std::error_code ec;
+		std::vector<std::string> lines;
+		if (fs::is_directory(path, ec))
+		{
+			for (auto it = fs::recursive_directory_iterator(path, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+				lines.emplace_back(fmt::format("format: removing {}{}", _pathToUtf8(it->path().lexically_relative(mlc)), it->is_directory(ec) ? "/" : ""));
+			std::sort(lines.begin(), lines.end());
+		}
+		for (const auto& l : lines)
+			cemuLog_log(LogType::Force, "{}", l);
+		cemuLog_log(LogType::Force, "format: removing {}{}", _pathToUtf8(path.lexically_relative(mlc)), fs::is_directory(path, ec) ? "/" : "");
+		s_formatRemovedCount += (uint32)lines.size() + 1;
+	}
+
+	// removes the children of dir, except paths in keep and the folders leading to them
+	static void _FormatTree(const fs::path& dir, const fs::path& mlc, const std::vector<fs::path>& keep, std::vector<std::string>& errors)
+	{
+		std::error_code ec;
+		std::vector<fs::path> children;
+		for (const auto& it : fs::directory_iterator(dir, ec))
+			children.emplace_back(it.path());
+		std::sort(children.begin(), children.end());
+		for (const auto& child : children)
+		{
+			const fs::path rel = child.lexically_relative(mlc);
+			bool kept = false, containsKept = false;
+			for (const auto& k : keep)
+			{
+				if (rel == k || _IsInside(rel, k))
+					kept = true;
+				else if (_IsInside(k, rel))
+					containsKept = true;
+			}
+			if (kept)
+			{
+				cemuLog_log(LogType::Force, "format: keeping {} (exception)", _pathToUtf8(rel));
+				continue;
+			}
+			if (containsKept && fs::is_directory(child, ec))
+			{
+				_FormatTree(child, mlc, keep, errors);
+				continue;
+			}
+			_LogRemoval(child, mlc);
+			std::string error;
+			if (!_RemoveInsideRoot(child, error))
+				errors.emplace_back(error);
+		}
+	}
+
+	bool FormatUserData(const std::vector<fs::path>& exceptions)
+	{
+		if (!IsActive())
+		{
+			cemuLog_log(LogType::Force, "format: not on the setup sandbox, nothing deleted");
+			return false;
+		}
+		const fs::path mlc = _Canonical(GetMlcPath());
+		std::vector<fs::path> keep;
+		for (const auto& e : exceptions)
+			keep.emplace_back(e.lexically_normal());
+		s_formatRemovedCount = 0;
+		std::vector<std::string> errors;
+		std::error_code ec;
+		if (fs::is_directory(mlc / "usr", ec))
+			_FormatTree(mlc / "usr", mlc, keep, errors);
+		_CreateEmptyUsr(mlc);
+		for (const auto& e : errors)
+			cemuLog_log(LogType::Force, "format: {}", e);
+		cemuLog_log(LogType::Force, "format: user data deleted in the setup sandbox: {} files and folders removed, {} kept as exceptions, {} errors",
+			s_formatRemovedCount, keep.size(), errors.size());
+		return errors.empty();
+	}
+
+	bool DeleteConfigGroup(std::string_view group)
+	{
+		if (!IsActive())
+			return false;
+		if (group.empty() || group.find_first_of("/\\.") != std::string_view::npos)
+		{
+			cemuLog_log(LogType::Force, "format: UC config group \"{}\" not deleted (not a group name)", group);
+			return false;
+		}
+		const fs::path mlc = _Canonical(GetMlcPath());
+		const fs::path file = mlc / "sys" / "config" / fmt::format("{}.xml", group);
+		std::error_code ec;
+		if (!fs::exists(file, ec))
+		{
+			cemuLog_log(LogType::Force, "format: UC config group {} has no file (sys/config/{}.xml), nothing to delete", group, group);
+			return true;
+		}
+		fs::path root = _Canonical(GetRoot());
+		if (!_IsInside(_Canonical(file), root))
+			return false;
+		fs::remove(file, ec);
+		cemuLog_log(LogType::Force, "format: removing sys/config/{}.xml{}", group, ec ? fmt::format(" failed: {}", ec.message()) : "");
+		return !ec;
+	}
+
+	std::vector<fs::path> FindFilesNamed(std::string_view fileName)
+	{
+		std::vector<fs::path> result;
+		if (!IsActive())
+			return result;
+		const fs::path mlc = _Canonical(GetMlcPath());
+		std::error_code ec;
+		for (const char* top : { "sys", "usr" })
+		{
+			for (auto it = fs::recursive_directory_iterator(mlc / top, fs::directory_options::skip_permission_denied, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
+			{
+				if (boost::iequals(_pathToUtf8(it->path().filename()), fileName))
+					result.emplace_back(it->path());
+			}
+			ec.clear();
+		}
+		return result;
+	}
+
 	void SetAutostart()
 	{
 		std::ofstream f(GetRoot() / "autostart", std::ios::trunc);

@@ -77,17 +77,23 @@ current title and starts the next, like the console's launcher.
   delivery). Setup steps (jump_to >= 0x64) only launch in the setup sandbox; on the real mlc01 they are logged and
   refused. Settings `jump_to` values are listed in `sysapp.cpp`.
 - Value meanings: 255 = format pending (confirmed), 0 initial setup, 1 account setup, 2 normal (unconfirmed).
-- Delete All Content: System Settings writes `initial_launch` 255, then `MCP_InitializeIvs`,
-  `MCP_DeleteUserDataWithException`, `UCDeleteSysConfig`. These are logged stubs (`format:` lines) that delete nothing.
-  While System Settings runs with jump_to 0x66 in the sandbox, FSA removes/renames are skipped and logged (format dry
-  run). The real format comes later, sandbox only.
+- Delete All Content: System Settings writes `initial_launch` 255, then `MCP_InitializeIvs` (IVS security seed, no-op),
+  `MCP_DeleteUserDataWithException`, `UCDeleteSysConfig(cafe, wii_acct)`. On the sandbox they are real (`format:` lines
+  list every removed file): usr/ is emptied except entries of any `exceptions.txt` found in the sandbox (wiiubrew: MCP
+  keeps what exceptions.txt names; its format is a guess), whole config groups lose their `sys/config/<group>.xml`. A
+  missing `initial_launch` reads 0 on the sandbox (2 elsewhere). Outside the sandbox the calls only log.
+- Power off / restart: `IM_SetDeviceStateEx` (any call, args logged as `IM:` lines) makes `CafeBoot::RequestReboot`
+  end the title and boot Cafe OS again from root (MainWindow `OnRequestCafeReboot`); `PrepareBoot` reloads the ACT
+  accounts (`iosuAct_reloadAccounts`).
 - First user: Mii Maker has `WiiuSetupScene` / `AccountSetupScene` / `SetUpProfileScene`.
 - Console states: at 255 the console still has its accounts and saves (Delete All Content only sets 255 and reboots;
   System Settings 0x66 erases on the next boot). 0 and 1 come after the format (no accounts, no saves).
-- Zero accounts (sandbox with an empty `usr/save/system/act`): Cemu's placeholder account stays in memory (not saved);
-  IOSU ACT reports 0 accounts, default slot 0, `GetSlotNo` 0 for every title, no slot occupied, and requests for slot 0
-  or the current slot return ACCOUNT_NOT_LOADED (102-1011, 0xA071F980). Other invalid slots: ACCOUNT_NOT_FOUND
-  (102-1001, 0xA071F480). Normal mode (real mlc01) keeps slot 1 = Cemu's account.
+- No accounts on disk (sandbox after the format, or reset to 0/1): ACT starts with a blank account 80000001 in slot 1
+  (default and loaded, no Mii, no name, birthday 0, not committed), like the 3DS's ACT; the Wii U Menu asserts that the
+  current slot is 1-12 even at 0/1, so "zero accounts" crashed it. It stays in memory until setup commits it
+  (`CommitConsoleAccount` writes account.dat); `CreateConsoleAccount` reuses it. Requests for slot 0 return
+  ACCOUNT_NOT_LOADED (102-1011, 0xA071F980), other invalid slots ACCOUNT_NOT_FOUND (102-1001, 0xA071F480). Normal mode
+  keeps slot 1 = Cemu's account.
 - Setup survey (`CafeBoot::SurveySetupTitles`, `setup survey:` lines): imports of the menu, System Settings, Mii Maker
   and Parental Controls that Cemu doesn't implement, plus config item names. Libraries Cemu registers only when mapped
   are listed as "not checked".

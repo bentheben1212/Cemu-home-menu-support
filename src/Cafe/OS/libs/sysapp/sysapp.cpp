@@ -604,7 +604,8 @@ static uint32 __LaunchSettings(const char* funcName, PPCInterpreter_t* hCPU)
 	s_settingsRequest.jumpTo = jumpTo;
 	s_settingsRequest.firstBootKind = firstBootKind;
 	s_settingsRequest.titleId = titleId;
-	SetupSandbox::SetFormatDryRun(jumpTo == 0x66);
+	// the format (jump_to 0x66) runs for real on the sandbox (MCP_DeleteUserDataWithException, UCDeleteSysConfig); FSA
+	// removes are no longer skipped
 	_KeepCallerAnchor(funcName, args ? &args->standardArguments : nullptr);
 	s_hasStandardResult = false;
 	coreinit::__OSClearCopyData();

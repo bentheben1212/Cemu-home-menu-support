@@ -192,19 +192,39 @@ void iosuAct_loadAccounts()
 	const bool online_enabled = ActiveSettings::IsOnlineEnabled();
 	const auto persistent_id = ActiveSettings::GetPersistentId();
 
-	// setup sandbox with no accounts: like a formatted console, no account at all (the menu's first-time setup makes
-	// the first one). Cemu keeps its placeholder account in memory only (slot data invalid, nothing written)
+	// setup sandbox with no accounts (a formatted console): the console's ACT always has a loaded account (the Wii U
+	// Menu asserts that the current slot is 1-12, even at initial_launch 0/1), so like the 3DS's ACT it starts with a
+	// blank one: persistent ID 80000001 in slot 1, default and loaded, no Mii, no name, no birthday, not committed.
+	// First-time setup fills it in (UpdateMii, setters) and commits it, which writes act/80000001/account.dat. Until
+	// then it exists only in memory and is made again on every boot (how the console stores an uncommitted account
+	// isn't known; Cemu's account.dat loader has no "not committed" state)
 	if (SetupSandbox::IsActive() && !_HasAccountsOnDisk())
 	{
 		const auto& placeholder = Account::GetAccount(persistent_id);
-		FillAccountData(placeholder, false, 0); // country and time zone for CreateConsoleAccount
-		_actAccountData[0].isValid = false;
-		_actAccountData[0].isCommitted = false;
-		s_actNumAccounts = 0;
-		s_actCurrentSlot = 1; // index base only; slot 1 is invalid, so lookups report "account does not exist"
-		s_actAccountUnloaded = true;
-		s_actDefaultSlot = 0;
-		cemuLog_log(LogType::Force, "IOSU_ACT: setup sandbox has no accounts: reporting 0 accounts and no default or loaded account, like a formatted console");
+		FillAccountData(placeholder, false, 0); // only for the country and time zone of the console
+		auto& data = _actAccountData[0];
+		const uint32 countryIndex = data.countryIndex;
+		char country[8];
+		char timeZoneId[16];
+		memcpy(country, data.country, sizeof(country));
+		memcpy(timeZoneId, data.timeZoneId, sizeof(timeZoneId));
+		const sint64 utcOffset = data.utcOffset;
+		data = {};
+		data.isValid = true;
+		data.isCommitted = false;
+		data.persistentId = Account::kMinPersistendId; // the console's first account
+		data.countryIndex = countryIndex;
+		memcpy(data.country, country, sizeof(country));
+		memcpy(data.timeZoneId, timeZoneId, sizeof(timeZoneId));
+		data.utcOffset = utcOffset;
+		data.nfsNo = 1;
+		for (sint32 i = 1; i < IOSU_ACT_ACCOUNT_MAX_COUNT; i++)
+			_actAccountData[i] = {};
+		s_actNumAccounts = 1;
+		s_actCurrentSlot = 1;
+		s_actAccountUnloaded = false;
+		s_actDefaultSlot = 1;
+		cemuLog_log(LogType::Force, "IOSU_ACT: setup sandbox has no accounts: blank starting account {:08x} in slot 1 (default, loaded, no Mii or name, not committed; saved when setup commits it)", data.persistentId);
 		_actAccountDataInitialized = true;
 		return;
 	}
@@ -239,6 +259,22 @@ void iosuAct_loadAccounts()
 		cemuLog_log(LogType::Force, "IOSU_ACT: account {:08x} in slot {}", _actAccountData[i].persistentId, i + 1);
 	
 	_actAccountDataInitialized = true;
+}
+
+// a boot (Launch Cafe OS, a restart after power off) reads the accounts from disk again, like IOSU starting: a
+// format may have removed them
+void iosuAct_reloadAccounts()
+{
+	std::unique_lock _l(iosuAct.actMutex);
+	if (!_actAccountDataInitialized)
+		return; // loaded on first use
+	Account::RefreshAccounts();
+	for (auto& data : _actAccountData)
+		data = {};
+	_actAccountDataInitialized = false;
+	s_actUserSelectionRequested = false;
+	iosuAct_loadAccounts();
+	cemuLog_log(LogType::Force, "IOSU_ACT: accounts reloaded for the boot ({} accounts)", s_actNumAccounts);
 }
 
 static bool _actIndexValid(sint32 index)

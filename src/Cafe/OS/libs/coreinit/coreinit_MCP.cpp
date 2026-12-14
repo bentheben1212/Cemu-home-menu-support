@@ -12,6 +12,7 @@
 #include "Cafe/CafeSystem.h"
 #include "config/ActiveSettings.h"
 #include "Cafe/SetupSandbox.h"
+#include "Common/FileStream.h"
 #include <pugixml.hpp>
 #include <boost/algorithm/string.hpp>
 
@@ -434,10 +435,13 @@ namespace coreinit
 		return 0;
 	}
 
-	/* Delete All Content (System Settings, jump_to 0x66): the calls of the format step. For now they only log their
-	   arguments and report success; nothing is deleted (the real format will exist in the setup sandbox only) */
+	/* Delete All Content (System Settings, jump_to 0x66): the calls of the format step. On the setup sandbox they do
+	   what they ask for (user data and config groups deleted, every removal logged); elsewhere they only log their
+	   arguments and report success. wiiubrew /dev/mcp: 0x7F MCP_InitializeIvs (IVS = the security seed in
+	   /vol/system_slc/security/ivs.bin, not a config item), 0xC0 MCP_DeleteUserData(WithException) "deletes user
+	   data, excludes data specified by exceptions.txt if WithException is called" */
 
-	static void _FormatStubLogPointer(std::string_view label, MPTR addr)
+	static void _FormatLogPointer(std::string_view label, MPTR addr)
 	{
 		if (addr == MPTR_NULL || !memory_isAddressRangeAccessible(addr, 0x40))
 			return;
@@ -451,20 +455,135 @@ namespace coreinit
 		cemuLog_log(LogType::Force, "format: {} -> {} |{}|", label, hex, ascii);
 	}
 
-	static void _FormatStub(PPCInterpreter_t* hCPU, const char* name)
+	static void _FormatLogCall(PPCInterpreter_t* hCPU, const char* name, std::string_view what)
 	{
-		cemuLog_log(LogType::Force, "format: {}(r3 0x{:08x}, r4 0x{:08x}, r5 0x{:08x}, r6 0x{:08x}, r7 0x{:08x}) LR 0x{:08x}{}: not deleting anything yet, returning success",
-			name, hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5], hCPU->gpr[6], hCPU->gpr[7], hCPU->spr.LR, SetupSandbox::IsActive() ? " (setup sandbox)" : "");
+		cemuLog_log(LogType::Force, "format: {}(r3 0x{:08x}, r4 0x{:08x}, r5 0x{:08x}, r6 0x{:08x}, r7 0x{:08x}) LR 0x{:08x}: {}",
+			name, hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5], hCPU->gpr[6], hCPU->gpr[7], hCPU->spr.LR, what);
 		for (int r = 3; r <= 6; r++)
-			_FormatStubLogPointer(fmt::format("{} r{}", name, r), hCPU->gpr[r]);
+			_FormatLogPointer(fmt::format("{} r{}", name, r), hCPU->gpr[r]);
+	}
+
+	// a guest string argument (a path), empty if addr isn't one
+	static std::string _FormatReadString(MPTR addr)
+	{
+		if (addr == MPTR_NULL || !memory_isAddressRangeAccessible(addr, 4))
+			return {};
+		std::string str;
+		for (uint32 i = 0; i < 0x280 && memory_isAddressRangeAccessible(addr + i, 1); i++)
+		{
+			char c = (char)memory_readU8(addr + i);
+			if (c == 0)
+				break;
+			if ((uint8)c < 0x20 || (uint8)c >= 0x7F)
+				return {};
+			str.push_back(c);
+		}
+		return str.size() >= 4 ? str : std::string();
+	}
+
+	// one exceptions.txt line: a title ID (its save and title folders are kept), a /vol/storage_mlc01/ path or a path
+	// relative to mlc01. Empty if not understood
+	static std::vector<fs::path> _FormatParseException(std::string line)
+	{
+		boost::trim(line);
+		std::vector<fs::path> result;
+		if (line.empty() || line[0] == '#')
+			return result;
+		std::string hex = line;
+		boost::erase_all(hex, "-");
+		if (boost::istarts_with(hex, "0x"))
+			hex = hex.substr(2);
+		if (hex.size() == 16 && std::all_of(hex.begin(), hex.end(), [](char c) { return isxdigit((uint8)c); }))
+		{
+			std::string hi = boost::to_lower_copy(hex.substr(0, 8)), lo = boost::to_lower_copy(hex.substr(8));
+			result.emplace_back(fs::path("usr/save") / hi / lo);
+			result.emplace_back(fs::path("usr/title") / hi / lo);
+			return result;
+		}
+		std::string path = line;
+		std::replace(path.begin(), path.end(), '\\', '/');
+		if (boost::istarts_with(path, "/vol/storage_mlc01/"))
+			path = path.substr(19);
+		while (!path.empty() && path[0] == '/')
+			path.erase(path.begin());
+		if (boost::istarts_with(path, "usr/") && path.find("..") == std::string::npos)
+			result.emplace_back(fs::path(path));
+		return result;
+	}
+
+	static std::vector<fs::path> _FormatCollectExceptions(PPCInterpreter_t* hCPU)
+	{
+		std::vector<fs::path> files;
+		for (int r = 3; r <= 6; r++)
+		{
+			std::string arg = _FormatReadString(hCPU->gpr[r]);
+			if (arg.empty())
+				continue;
+			cemuLog_log(LogType::Force, "format: argument r{} is the string \"{}\"", r, arg);
+			if (boost::istarts_with(arg, "/vol/storage_mlc01/"))
+				files.emplace_back(SetupSandbox::GetMlcPath() / _utf8ToPath(arg.substr(19)));
+		}
+		for (const auto& f : SetupSandbox::FindFilesNamed("exceptions.txt"))
+		{
+			if (std::find(files.begin(), files.end(), f) == files.end())
+				files.emplace_back(f);
+		}
+		std::vector<fs::path> exceptions;
+		if (files.empty())
+			cemuLog_log(LogType::Force, "format: no exceptions.txt found in the sandbox's sys/ or usr/, deleting all user data");
+		for (const auto& f : files)
+		{
+			auto data = FileStream::LoadIntoMemory(f);
+			if (!data)
+			{
+				cemuLog_log(LogType::Force, "format: exception list {} can't be read", _pathToUtf8(f));
+				continue;
+			}
+			cemuLog_log(LogType::Force, "format: exception list {} ({} bytes)", _pathToUtf8(f.lexically_relative(SetupSandbox::GetMlcPath())), data->size());
+			std::string text(data->begin(), data->end());
+			std::vector<std::string> lines;
+			boost::split(lines, text, boost::is_any_of("\r\n"));
+			uint32 lineCount = 0;
+			for (const auto& line : lines)
+			{
+				if (boost::trim_copy(line).empty())
+					continue;
+				auto parsed = _FormatParseException(line);
+				if (lineCount++ < 64)
+					cemuLog_log(LogType::Force, "format:   \"{}\" -> {}", boost::trim_copy(line), parsed.empty() ? std::string("not understood, ignored") : fmt::format("keep {}", _pathToUtf8(parsed.front())));
+				exceptions.insert(exceptions.end(), parsed.begin(), parsed.end());
+			}
+		}
+		return exceptions;
+	}
+
+	void export_MCP_InitializeIvs(PPCInterpreter_t* hCPU)
+	{
+		_FormatLogCall(hCPU, "MCP_InitializeIvs", "the console's security seed (ivs.bin), nothing to do in Cemu, returning success");
 		osLib_returnFromFunction(hCPU, 0);
 	}
 
-	void export_MCP_InitializeIvs(PPCInterpreter_t* hCPU) { _FormatStub(hCPU, "MCP_InitializeIvs"); }
-	void export_MCP_DeleteUserDataWithException(PPCInterpreter_t* hCPU) { _FormatStub(hCPU, "MCP_DeleteUserDataWithException"); }
-	void export_MCP_DeleteUserData(PPCInterpreter_t* hCPU) { _FormatStub(hCPU, "MCP_DeleteUserData"); }
+	static void _FormatDeleteUserData(PPCInterpreter_t* hCPU, const char* name, bool withException)
+	{
+		if (!SetupSandbox::IsActive())
+		{
+			_FormatLogCall(hCPU, name, "not on the setup sandbox, nothing deleted, returning success");
+			osLib_returnFromFunction(hCPU, 0);
+			return;
+		}
+		_FormatLogCall(hCPU, name, "setup sandbox: deleting user data (mlc01/usr)");
+		std::vector<fs::path> exceptions;
+		if (withException)
+			exceptions = _FormatCollectExceptions(hCPU);
+		SetupSandbox::FormatUserData(exceptions);
+		osLib_returnFromFunction(hCPU, 0);
+	}
 
-	// UCDeleteSysConfig(handle, count, items): items like UCReadSysConfig's (0x54 bytes, name first)
+	void export_MCP_DeleteUserDataWithException(PPCInterpreter_t* hCPU) { _FormatDeleteUserData(hCPU, "MCP_DeleteUserDataWithException", true); }
+	void export_MCP_DeleteUserData(PPCInterpreter_t* hCPU) { _FormatDeleteUserData(hCPU, "MCP_DeleteUserData", false); }
+
+	// UCDeleteSysConfig(handle, count, items): items like UCReadSysConfig's (0x54 bytes, name first). A group name
+	// ("cafe") deletes its file sys/config/<group>.xml; single items aren't deleted (logged)
 	void export_UCDeleteSysConfig(PPCInterpreter_t* hCPU)
 	{
 		MPTR items = hCPU->gpr[5];
@@ -478,8 +597,19 @@ namespace coreinit
 			const char* n = (const char*)memory_getPointerFromVirtualOffset(item);
 			names.emplace_back(n, strnlen(n, 0x40));
 		}
-		cemuLog_log(LogType::Force, "format: UCDeleteSysConfig(handle {}, {} items: {}) LR 0x{:08x}: not deleting anything yet, returning success",
-			hCPU->gpr[3], count, fmt::join(names, ", "), hCPU->spr.LR);
+		const bool sandbox = SetupSandbox::IsActive();
+		cemuLog_log(LogType::Force, "format: UCDeleteSysConfig(handle {}, {} items: {}) LR 0x{:08x}{}",
+			hCPU->gpr[3], count, fmt::join(names, ", "), hCPU->spr.LR, sandbox ? "" : ": not on the setup sandbox, nothing deleted, returning success");
+		if (sandbox)
+		{
+			for (const auto& n : names)
+			{
+				if (n.find('.') != std::string::npos)
+					cemuLog_log(LogType::Force, "format: UC item {} not deleted (only whole groups are supported)", n);
+				else
+					SetupSandbox::DeleteConfigGroup(n);
+			}
+		}
 		osLib_returnFromFunction(hCPU, 0);
 	}
 
@@ -583,7 +713,17 @@ static bool _UCReadSysConfigDefault(UCParamStruct_t* ucParam)
 		// 0x01		Inited but no user created yet (setting this will make the home menu go into user creation dialog)
 		// 0x02		Inited, with user
 		// other values are unknown
-		memory_writeU8(_swapEndianU32(ucParam->resultPtr), 2);
+		// Cemu's default is 2 (normal boot) so an mlc01 without cafe.xml boots normally. On the setup sandbox a missing
+		// value means the format deleted the cafe group (UCDeleteSysConfig): the console then starts first-time setup,
+		// so 0 there (assumed: a fresh cafe.xml's default)
+		const uint8 value = SetupSandbox::IsActive() ? 0 : 2;
+		static bool s_logged = false;
+		if (!s_logged)
+		{
+			s_logged = true;
+			cemuLog_log(LogType::Force, "UC: cafe.initial_launch not in sys/config/cafe.xml, using {}{}", value, SetupSandbox::IsActive() ? " (setup sandbox: after the format, first-time setup)" : "");
+		}
+		memory_writeU8(_swapEndianU32(ucParam->resultPtr), value);
 	}
 	else if (_strcmpi(ucParam->settingName, "cafe.eula_version") == 0)
 	{

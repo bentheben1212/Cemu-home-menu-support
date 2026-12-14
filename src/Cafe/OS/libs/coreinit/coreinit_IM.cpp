@@ -1,6 +1,7 @@
 #include "Cafe/CafeSystem.h"
 #include "Cafe/CafeProcessState.h"
 #include "Cafe/OS/common/OSCommon.h"
+#include "Cafe/CafeBoot.h"
 
 // APD = Automatic Power Down
 
@@ -126,6 +127,52 @@ namespace coreinit
 		osLib_returnFromFunction(hCPU, IM_ERROR_NONE);
 	}
 
+	/* IM (/dev/im, IOSU's power and idle manager). IM_Open/IM_Close: a handle for the IM_ calls. IM_SetDeviceStateEx:
+	   System Settings calls it after "the console will shut down" (format, Delete All Content) and keeps calling it
+	   until the power goes off. Cemu treats any call as power off / restart and boots Cafe OS again from root, like
+	   the next power-on (the user would press power again). The arguments are logged to tell the states apart */
+
+	static std::atomic<uint32> s_imLogBudget = 32;
+
+	static void _IMLogCall(PPCInterpreter_t* hCPU, const char* name)
+	{
+		if (s_imLogBudget == 0)
+			return;
+		s_imLogBudget--;
+		cemuLog_log(LogType::Force, "IM: {}(r3 0x{:08x}, r4 0x{:08x}, r5 0x{:08x}, r6 0x{:08x}, r7 0x{:08x}) LR 0x{:08x} title {:016x}",
+			name, hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5], hCPU->gpr[6], hCPU->gpr[7], hCPU->spr.LR, CafeSystem::GetForegroundTitleId());
+		for (int r = 3; r <= 6; r++)
+		{
+			MPTR addr = hCPU->gpr[r];
+			if (addr < 0x01000000 || !memory_isAddressRangeAccessible(addr, 0x20))
+				continue;
+			const uint8* p = memory_getPointerFromVirtualOffset(addr);
+			std::string hex;
+			for (uint32 i = 0; i < 0x20; i++)
+				hex += fmt::format("{:02x}{}", p[i], (i & 3) == 3 ? " " : "");
+			cemuLog_log(LogType::Force, "IM:   r{} -> {}", r, hex);
+		}
+	}
+
+	void coreinitExport_IM_Open(PPCInterpreter_t* hCPU)
+	{
+		_IMLogCall(hCPU, "IM_Open");
+		osLib_returnFromFunction(hCPU, 0x494D); // a handle (IOS handles are >= 0)
+	}
+
+	void coreinitExport_IM_Close(PPCInterpreter_t* hCPU)
+	{
+		_IMLogCall(hCPU, "IM_Close");
+		osLib_returnFromFunction(hCPU, IM_ERROR_NONE);
+	}
+
+	void coreinitExport_IM_SetDeviceStateEx(PPCInterpreter_t* hCPU)
+	{
+		_IMLogCall(hCPU, "IM_SetDeviceStateEx");
+		CafeBoot::RequestReboot(fmt::format("IM_SetDeviceStateEx(r4 0x{:x}, r5 0x{:x}) from {:016x} (power off)", hCPU->gpr[4], hCPU->gpr[5], CafeSystem::GetForegroundTitleId()));
+		osLib_returnFromFunction(hCPU, IM_ERROR_NONE);
+	}
+
 	void InitializeIM()
 	{
 		osLib_addFunction("coreinit", "IMIsAPDEnabledBySysSettings", coreinitExport_IMIsAPDEnabledBySysSettings);
@@ -137,6 +184,9 @@ namespace coreinit
 		osLib_addFunction("coreinit", "IM_GetHomeButtonParams", coreinitExport_IM_GetHomeButtonParams);
 		osLib_addFunction("coreinit", "IM_GetParameter", coreinitExport_IM_GetParameter);
 		osLib_addFunction("coreinit", "IM_GetRuntimeParameter", coreinitExport_IM_GetRuntimeParameter);
+		osLib_addFunction("coreinit", "IM_Open", coreinitExport_IM_Open);
+		osLib_addFunction("coreinit", "IM_Close", coreinitExport_IM_Close);
+		osLib_addFunction("coreinit", "IM_SetDeviceStateEx", coreinitExport_IM_SetDeviceStateEx);
 	}
 
 };

@@ -31,4 +31,10 @@ namespace CafeBoot
 	// Cemu doesn't implement, and the config items they name. Once per session; called when the menu first asks for
 	// System Settings
 	void SurveySetupTitles();
+
+	// power off / restart requested by the software (IM_SetDeviceStateEx): Cemu boots Cafe OS again from root, like
+	// the console's next power-on, without quitting. The UI registers the handler; RequestReboot may be called from
+	// any thread and runs it at most once per boot
+	void SetRebootHandler(std::function<void()> handler);
+	void RequestReboot(std::string_view reason);
 }

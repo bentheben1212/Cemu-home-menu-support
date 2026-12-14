@@ -168,6 +168,7 @@ private:
 	void OnRequestRestart(wxCommandEvent& event);
 	void OnRequestRecreateCanvas(wxCommandEvent& event);
 	void OnRequestGameExit(wxCommandEvent& event);
+	void OnRequestCafeReboot(wxCommandEvent& event);
 
 	wxRect GetDesktopRect();
 
