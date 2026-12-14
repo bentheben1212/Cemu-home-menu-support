@@ -406,6 +406,19 @@ namespace SetupSandbox
 		return true;
 	}
 
+	static std::atomic_bool s_formatDryRun = false;
+
+	void SetFormatDryRun(bool enabled)
+	{
+		if (s_formatDryRun.exchange(enabled) != enabled)
+			cemuLog_log(LogType::Force, "SETUP SANDBOX: format dry run {}", enabled ? "on (FSA removes and renames are logged, not done)" : "off");
+	}
+
+	bool IsFormatDryRun()
+	{
+		return s_formatDryRun && IsActive();
+	}
+
 	void SetAutostart()
 	{
 		std::ofstream f(GetRoot() / "autostart", std::ios::trunc);

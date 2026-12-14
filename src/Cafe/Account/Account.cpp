@@ -357,10 +357,17 @@ const std::vector<Account>& Account::RefreshAccounts()
 		}
 	}
 	
-	// we always force at least one account
+	// we always force at least one account. In the setup sandbox it stays in memory only: a formatted console has no
+	// account, and the Wii U Menu's first-time setup makes the first one
 	if (result.empty())
 	{
 		result.emplace_back(kMinPersistendId, L"default");
+		if (SetupSandbox::IsActive())
+		{
+			cemuLog_log(LogType::Force, "Account: setup sandbox has no accounts; Cemu's placeholder account is not saved");
+			s_account_list = result;
+			return s_account_list;
+		}
 		result.begin()->Save();
 	}
 

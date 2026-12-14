@@ -46,6 +46,11 @@ namespace SetupSandbox
 	bool Reset(uint32 initialLaunch, bool restoreSnapshot, std::string& errorOut);
 	bool Delete(std::string& errorOut);
 
+	// while System Settings runs a setup step that deletes data (jump_to 0x66, Delete All Content), FSA removes and
+	// renames are skipped and logged instead of done. Only in the sandbox; the real format comes later
+	void SetFormatDryRun(bool enabled);
+	bool IsFormatDryRun();
+
 	// one-shot marker: the next start on the sandbox launches Cafe OS by itself ("Start setup")
 	void SetAutostart();
 	bool ConsumeAutostart();

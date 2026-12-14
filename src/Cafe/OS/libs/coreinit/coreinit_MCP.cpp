@@ -434,8 +434,61 @@ namespace coreinit
 		return 0;
 	}
 
+	/* Delete All Content (System Settings, jump_to 0x66): the calls of the format step. For now they only log their
+	   arguments and report success; nothing is deleted (the real format will exist in the setup sandbox only) */
+
+	static void _FormatStubLogPointer(std::string_view label, MPTR addr)
+	{
+		if (addr == MPTR_NULL || !memory_isAddressRangeAccessible(addr, 0x40))
+			return;
+		const uint8* p = memory_getPointerFromVirtualOffset(addr);
+		std::string hex, ascii;
+		for (uint32 i = 0; i < 0x40; i++)
+		{
+			hex += fmt::format("{:02x}{}", p[i], (i & 3) == 3 ? " " : "");
+			ascii.push_back(p[i] >= 0x20 && p[i] < 0x7F ? (char)p[i] : '.');
+		}
+		cemuLog_log(LogType::Force, "format: {} -> {} |{}|", label, hex, ascii);
+	}
+
+	static void _FormatStub(PPCInterpreter_t* hCPU, const char* name)
+	{
+		cemuLog_log(LogType::Force, "format: {}(r3 0x{:08x}, r4 0x{:08x}, r5 0x{:08x}, r6 0x{:08x}, r7 0x{:08x}) LR 0x{:08x}{}: not deleting anything yet, returning success",
+			name, hCPU->gpr[3], hCPU->gpr[4], hCPU->gpr[5], hCPU->gpr[6], hCPU->gpr[7], hCPU->spr.LR, SetupSandbox::IsActive() ? " (setup sandbox)" : "");
+		for (int r = 3; r <= 6; r++)
+			_FormatStubLogPointer(fmt::format("{} r{}", name, r), hCPU->gpr[r]);
+		osLib_returnFromFunction(hCPU, 0);
+	}
+
+	void export_MCP_InitializeIvs(PPCInterpreter_t* hCPU) { _FormatStub(hCPU, "MCP_InitializeIvs"); }
+	void export_MCP_DeleteUserDataWithException(PPCInterpreter_t* hCPU) { _FormatStub(hCPU, "MCP_DeleteUserDataWithException"); }
+	void export_MCP_DeleteUserData(PPCInterpreter_t* hCPU) { _FormatStub(hCPU, "MCP_DeleteUserData"); }
+
+	// UCDeleteSysConfig(handle, count, items): items like UCReadSysConfig's (0x54 bytes, name first)
+	void export_UCDeleteSysConfig(PPCInterpreter_t* hCPU)
+	{
+		MPTR items = hCPU->gpr[5];
+		uint32 count = hCPU->gpr[4];
+		std::vector<std::string> names;
+		for (uint32 i = 0; i < count && i < 64; i++)
+		{
+			MPTR item = items + i * 0x54;
+			if (!memory_isAddressRangeAccessible(item, 0x40))
+				break;
+			const char* n = (const char*)memory_getPointerFromVirtualOffset(item);
+			names.emplace_back(n, strnlen(n, 0x40));
+		}
+		cemuLog_log(LogType::Force, "format: UCDeleteSysConfig(handle {}, {} items: {}) LR 0x{:08x}: not deleting anything yet, returning success",
+			hCPU->gpr[3], count, fmt::join(names, ", "), hCPU->spr.LR);
+		osLib_returnFromFunction(hCPU, 0);
+	}
+
 	void InitializeMCP()
 	{
+		osLib_addFunction("coreinit", "MCP_InitializeIvs", export_MCP_InitializeIvs);
+		osLib_addFunction("coreinit", "MCP_DeleteUserDataWithException", export_MCP_DeleteUserDataWithException);
+		osLib_addFunction("coreinit", "MCP_DeleteUserData", export_MCP_DeleteUserData);
+		osLib_addFunction("coreinit", "UCDeleteSysConfig", export_UCDeleteSysConfig);
 		osLib_addFunction("coreinit", "MCP_Open", coreinitExport_MCP_Open);
 		osLib_addFunction("coreinit", "MCP_Close", coreinitExport_MCP_Close);
 		osLib_addFunction("coreinit", "MCP_GetSysProdSettings", coreinitExport_MCP_GetSysProdSettings);

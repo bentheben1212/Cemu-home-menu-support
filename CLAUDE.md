@@ -70,13 +70,20 @@ current title and starts the next, like the console's launcher.
 
 **First-time setup** (in progress; plan approved 2026-12-14).
 - No separate setup title. The Wii U Menu reads `cafe.initial_launch`, prepares System Settings (`00050010-10047x00`:
-  `MCP_GetTitleInfoByTitleAndDeviceType`, `ACPAssignTitlePatch`) and calls `sysapp._SYSLaunchSettingsDirect`. That call
-  currently only dumps its argument block (`_SYSLaunchSettingsDirect r3/r4` lines), starts a 3 s HLE trace and the setup
-  survey; nothing is launched yet. Settings `jump_to` values are listed in `sysapp.cpp` (0x64 initial configuration,
-  0x66 Delete All Content).
-- Value meanings (unconfirmed): 255 after Delete All Content, 0 initial setup, 1 account setup, 2 normal.
-- Delete All Content: System Settings writes `initial_launch` 255, then calls `MCP_InitializeIvs`,
-  `MCP_DeleteUserDataWithException`, `UCDeleteSysConfig` (unsupported; must only ever act in the sandbox).
+  `MCP_GetTitleInfoByTitleAndDeviceType`, `ACPAssignTitlePatch`) and calls `sysapp._SYSLaunchSettingsDirect` with
+  `{std args, jump_to, first_boot_kind}` (at 255: jump_to 0x66, kind 0 = finish Delete All Content; set.rpx has
+  `SCIFormatSystem`, `SCISetCafeInitialLaunch(255)`). `_SYSLaunchSettings(Direct)` switch to System Settings with a
+  host-side request that `_SYSGetSettingsArgs` returns (cleared by other switches, `SYSLaunchMenu`, or 60 s after
+  delivery). Setup steps (jump_to >= 0x64) only launch in the setup sandbox; on the real mlc01 they are logged and
+  refused. Settings `jump_to` values are listed in `sysapp.cpp`.
+- Value meanings: 255 = format pending (confirmed), 0 initial setup, 1 account setup, 2 normal (unconfirmed).
+- Delete All Content: System Settings writes `initial_launch` 255, then `MCP_InitializeIvs`,
+  `MCP_DeleteUserDataWithException`, `UCDeleteSysConfig`. These are logged stubs (`format:` lines) that delete nothing.
+  While System Settings runs with jump_to 0x66 in the sandbox, FSA removes/renames are skipped and logged (format dry
+  run). The real format comes later, sandbox only.
+- First user: Mii Maker has `WiiuSetupScene` / `AccountSetupScene` / `SetUpProfileScene`.
+- Sandbox with an empty `usr/save/system/act`: Cemu's placeholder account stays in memory (not saved), and IOSU ACT
+  reports 0 accounts, default slot 0 and no loaded account, like a formatted console.
 - Setup survey (`CafeBoot::SurveySetupTitles`, `setup survey:` lines): imports of the menu, System Settings, Mii Maker
   and Parental Controls that Cemu doesn't implement, plus config item names. Libraries Cemu registers only when mapped
   are listed as "not checked".

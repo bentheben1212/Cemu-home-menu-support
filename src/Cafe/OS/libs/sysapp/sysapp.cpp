@@ -10,6 +10,7 @@
 #include "Cafe/OS/libs/coreinit/coreinit_SysHeap.h"
 #include "Cafe/IOSU/legacy/iosu_act.h"
 #include "Cafe/CafeBoot.h"
+#include "Cafe/SetupSandbox.h"
 
 typedef struct  
 {
@@ -466,40 +467,74 @@ void sysappExport__SYSGetMiiStudioArgs(PPCInterpreter_t* hCPU)
 	osLib_returnFromFunction(hCPU, r);
 }
 
+// System Settings launch request (_SYSLaunchSettings / _SYSLaunchSettingsDirect), kept host-side across the title
+// switch and returned by _SYSGetSettingsArgs in System Settings
+static struct
+{
+	bool pending = false;
+	uint32 jumpTo = 0;
+	uint32 firstBootKind = 0;
+	uint64 titleId = 0;
+	bool delivered = false;
+	std::chrono::steady_clock::time_point firstDelivery;
+}s_settingsRequest;
+
+static void _ClearSettingsRequest(const char* reason)
+{
+	if (s_settingsRequest.pending)
+		cemuLog_log(LogType::Force, "System Settings request (jump_to 0x{:x}) cleared: {}", s_settingsRequest.jumpTo, reason);
+	s_settingsRequest = {};
+	SetupSandbox::SetFormatDryRun(false);
+}
+
+static uint32 _ReadArgU32(deserializedArg_t* arg)
+{
+	if (!arg->data || arg->size < 4)
+		return arg->size >= 1 && arg->data ? arg->data[0] : 0;
+	return *(uint32be*)arg->data;
+}
+
 void cbDeserializeArg_SysSettings(deserializedArg_t* deserializedArg, void* customParam)
 {
 	sysSettingsArguments_t* settingsArgs = (sysSettingsArguments_t*)customParam;
 	if (boost::iequals(deserializedArg->argument, "jump_to"))
-	{
-		cemu_assert_unimplemented();
-	}
+		settingsArgs->jumpTo = _ReadArgU32(deserializedArg);
 	else if (boost::iequals(deserializedArg->argument, "first_boot_kind"))
-	{
-		cemu_assert_unimplemented();
-	}
+		settingsArgs->firstBootMode = _ReadArgU32(deserializedArg);
 	else if (boost::iequals(deserializedArg->argument, "needs_return"))
-	{
 		settingsArgs->needsReturn = 1;
-	}
 	else
-		cemu_assert_unimplemented();
+		cemuLog_log(LogType::Force, "_SYSGetSettingsArgs: unknown argument \"{}\" ({} bytes)", deserializedArg->argument, deserializedArg->size);
 }
 
 sint32 _SYSGetSettingsArgs(sysSettingsArguments_t* settingsArgs)
 {
+	auto now = std::chrono::steady_clock::now();
+	if (s_settingsRequest.pending && s_settingsRequest.delivered && now - s_settingsRequest.firstDelivery > std::chrono::seconds(60))
+		_ClearSettingsRequest("delivered over a minute ago");
+	if (s_settingsRequest.pending && CafeSystem::GetForegroundTitleId() == s_settingsRequest.titleId)
+	{
+		memset(settingsArgs, 0, sizeof(sysSettingsArguments_t));
+		settingsArgs->jumpTo = s_settingsRequest.jumpTo;
+		settingsArgs->firstBootMode = s_settingsRequest.firstBootKind;
+		if (!s_settingsRequest.delivered)
+		{
+			s_settingsRequest.delivered = true;
+			s_settingsRequest.firstDelivery = now;
+		}
+		cemuLog_log(LogType::Force, "_SYSGetSettingsArgs: jump_to 0x{:x}, first_boot_kind {} (launch request) (LR 0x{:08x})", s_settingsRequest.jumpTo, s_settingsRequest.firstBootKind, PPCInterpreter_getCurrentInstance()->spr.LR);
+		return 0;
+	}
 	_unpackSysWorkaround();
-	memset(settingsArgs, 0, sizeof(sysSettingsArguments_t));
-	return _deserializeArgs(settingsArgs, sizeof(sysSettingsArguments_t), cbDeserializeArg_SysSettings);
+	sint32 r = _deserializeArgs(settingsArgs, sizeof(sysSettingsArguments_t), cbDeserializeArg_SysSettings);
+	cemuLog_log(LogType::Force, "_SYSGetSettingsArgs: jump_to 0x{:x}, first_boot_kind {}, needs_return {}", (uint32)settingsArgs->jumpTo, (uint32)settingsArgs->firstBootMode, (uint32)settingsArgs->needsReturn);
+	return r;
 }
 
 void sysappExport__SYSGetSettingsArgs(PPCInterpreter_t* hCPU)
 {
 	ppcDefineParamStructPtr(settingsArgs, sysSettingsArguments_t, 0);
 	sint32 r = _SYSGetSettingsArgs(settingsArgs);
-
-	if (settingsArgs->jumpTo == 0) // workaround when launching sys settings directly
-		settingsArgs->jumpTo = 0x00;
-
 	osLib_returnFromFunction(hCPU, r);
 }
 
@@ -524,36 +559,70 @@ static void _sysappLogMemory(std::string_view label, MPTR addr, uint32 size)
 	}
 }
 
-// The Wii U Menu calls this when cafe.initial_launch asks for first-time setup (seen at 255, after reading
-// cafe.initial_launch and preparing System Settings 00050010-10047x00). For now only logged: the argument block is
-// dumped so its layout (jump_to, first_boot_kind, ...) can be worked out; nothing is launched
+namespace sysapp
+{
+	uint32 _SYSSwitchToTitleForSettings(uint64 titleId);
+}
+
+// launch argument block of _SYSLaunchSettings(Direct), seen from the Wii U Menu at initial_launch 255:
+// { standard args {anchor 0, size 0}, jump_to 0x66, first_boot_kind 0 }
+struct sysSettingsLaunchArguments_t
+{
+	/* +0x00 */ sysStandardArguments_t standardArguments;
+	/* +0x08 */ uint32be jumpTo;
+	/* +0x0C */ uint32be firstBootKind;
+};
+static_assert(sizeof(sysSettingsLaunchArguments_t) == 0x10);
+
+// System Settings (system application index 1, 00050010-10047x00). The Wii U Menu uses _SYSLaunchSettingsDirect
+// when cafe.initial_launch asks for a setup step (255: jump_to 0x66, finish Delete All Content). Setup steps only run in
+// the setup sandbox; on the real mlc01 the request is logged and refused
+static uint32 __LaunchSettings(const char* funcName, PPCInterpreter_t* hCPU)
+{
+	MPTR argsAddr = hCPU->gpr[3];
+	cemuLog_log(LogType::Force, "{}(r3 0x{:08x}, r4 0x{:08x}) LR 0x{:08x}, caller {:016x}", funcName, argsAddr, hCPU->gpr[4], hCPU->spr.LR, CafeSystem::GetForegroundTitleId());
+	_sysappLogMemory(fmt::format("{} args", funcName), argsAddr, 0x20);
+	uint32 jumpTo = 0, firstBootKind = 0;
+	sysSettingsLaunchArguments_t* args = nullptr;
+	if (argsAddr != MPTR_NULL && memory_isAddressRangeAccessible(argsAddr, sizeof(sysSettingsLaunchArguments_t)))
+	{
+		args = (sysSettingsLaunchArguments_t*)memory_getPointerFromVirtualOffset(argsAddr);
+		jumpTo = args->jumpTo;
+		firstBootKind = args->firstBootKind;
+	}
+	cemuLog_log(LogType::Force, "{}: jump_to 0x{:x}, first_boot_kind {}", funcName, jumpTo, firstBootKind);
+	CafeBoot::SurveySetupTitles();
+	const bool isSetupStep = jumpTo >= 0x64; // 0x64 initial configuration, 0x66 Delete All Content, 0x67+ other setup screens
+	if (isSetupStep && !SetupSandbox::IsActive())
+	{
+		cemuLog_log(LogType::Force, "{}: setup step jump_to 0x{:x} is only run in the setup sandbox (File > Test first-time setup); not launched", funcName, jumpTo);
+		return 0;
+	}
+	uint64 titleId = _SYSGetSystemApplicationTitleId(1);
+	s_settingsRequest = {};
+	s_settingsRequest.pending = true;
+	s_settingsRequest.jumpTo = jumpTo;
+	s_settingsRequest.firstBootKind = firstBootKind;
+	s_settingsRequest.titleId = titleId;
+	SetupSandbox::SetFormatDryRun(jumpTo == 0x66);
+	_KeepCallerAnchor(funcName, args ? &args->standardArguments : nullptr);
+	s_hasStandardResult = false;
+	coreinit::__OSClearCopyData();
+	PPCInterpreter_startHLETraceLogged(fmt::format("System Settings, jump_to 0x{:x}", jumpTo), 20000, 3000);
+	uint32 r = sysapp::_SYSSwitchToTitleForSettings(titleId);
+	if (r != 0)
+		_ClearSettingsRequest("title switch failed");
+	return r;
+}
+
 void sysappExport__SYSLaunchSettingsDirect(PPCInterpreter_t* hCPU)
 {
-	static std::atomic<sint32> s_logBudget = 4;
-	MPTR r3 = hCPU->gpr[3];
-	MPTR r4 = hCPU->gpr[4];
-	if (s_logBudget.fetch_sub(1) > 0)
-	{
-		cemuLog_log(LogType::Force, "_SYSLaunchSettingsDirect(r3 0x{:08x}, r4 0x{:08x}, r5 0x{:08x}) LR 0x{:08x}, caller title {:016x}: not launched yet, arguments logged",
-			r3, r4, hCPU->gpr[5], hCPU->spr.LR, CafeSystem::GetForegroundTitleId());
-		_sysappLogMemory("_SYSLaunchSettingsDirect r3", r3, 0x40);
-		_sysappLogMemory("_SYSLaunchSettingsDirect r4", r4, 0x40);
-		// guessed layout of r3, like _SYSGetSettingsArgs' output: standard args (anchor, anchor size), then jump_to,
-		// first_boot_kind / needs_return. The words above are the real data
-		if (r3 != MPTR_NULL && memory_isAddressRangeAccessible(r3, 0x10))
-		{
-			uint32 w[4];
-			for (int i = 0; i < 4; i++)
-				w[i] = memory_readU32(r3 + i * 4);
-			cemuLog_log(LogType::Force, "_SYSLaunchSettingsDirect r3 decoded (guess): anchor 0x{:08x} size 0x{:x}, then 0x{:x} (jump_to?), 0x{:x} (first_boot_kind?)", w[0], w[1], w[2], w[3]);
-			if (w[0] != 0 && w[1] != 0 && w[1] <= 0x1000)
-				_sysappLogMemory("_SYSLaunchSettingsDirect anchor", w[0], std::min<uint32>(w[1], 0x80));
-		}
-		// what the menu does next
-		PPCInterpreter_startHLETraceLogged("_SYSLaunchSettingsDirect", 3000, 300);
-		CafeBoot::SurveySetupTitles();
-	}
-	osLib_returnFromFunction(hCPU, 0);
+	osLib_returnFromFunction(hCPU, __LaunchSettings("_SYSLaunchSettingsDirect", hCPU));
+}
+
+void sysappExport__SYSLaunchSettings(PPCInterpreter_t* hCPU)
+{
+	osLib_returnFromFunction(hCPU, __LaunchSettings("_SYSLaunchSettings", hCPU));
 }
 
 struct  
@@ -962,6 +1031,7 @@ namespace sysapp
 		cemuLog_log(LogType::Force, "SYSLaunchMenu: Switching from {:016x} to Wii U Menu {:016x}", CafeSystem::GetForegroundTitleId(), menuTitleId);
 		s_miiStudioRequest.pending = false;
 		s_accountRequest.pending = false;
+		_ClearSettingsRequest("SYSLaunchMenu");
 		coreinit::__OSClearCopyData();
 		_SYSAppendCallerInfo();
 		coreinit::__LaunchByTitleId(menuTitleId, 0, nullptr);
@@ -1008,6 +1078,8 @@ namespace sysapp
 			return 0xFFFFFFFF;
 		}
 		cemuLog_log(LogType::Force, "{}: Switching from {:016x} to {:016x}", funcName, CafeSystem::GetForegroundTitleId(), titleId);
+		if (strcmp(funcName, "_SYSLaunchSettings") != 0)
+			_ClearSettingsRequest(funcName);
 		_SYSAppendCallerInfo();
 		coreinit::__LaunchByTitleId(titleId, 0, nullptr); // records the current title as the caller (main app) of applets
 		return 0;
@@ -1021,6 +1093,11 @@ namespace sysapp
 	uint32 _SYSSwitchToTitleForAccount(uint64 titleId)
 	{
 		return _SYSSwitchToTitle("_SYSLaunchAccountDirect", titleId);
+	}
+
+	uint32 _SYSSwitchToTitleForSettings(uint64 titleId)
+	{
+		return _SYSSwitchToTitle("_SYSLaunchSettings", titleId);
 	}
 
 	uint32 _SYSSwitchTo(sint32 pfid)
@@ -1394,6 +1471,7 @@ namespace sysapp
 			osLib_addFunction("sysapp", "_SYSGetMiiStudioArgs", sysappExport__SYSGetMiiStudioArgs);
 			osLib_addFunction("sysapp", "_SYSGetSettingsArgs", sysappExport__SYSGetSettingsArgs);
 			osLib_addFunction("sysapp", "_SYSLaunchSettingsDirect", sysappExport__SYSLaunchSettingsDirect);
+			osLib_addFunction("sysapp", "_SYSLaunchSettings", sysappExport__SYSLaunchSettings);
 			osLib_addFunction("sysapp", "_SYSReturnToCallerWithStandardResult", sysappExport__SYSReturnToCallerWithStandardResult);
 
 			osLib_addFunction("sysapp", "_SYSGetSystemApplicationTitleId", sysappExport__SYSGetSystemApplicationTitleId);

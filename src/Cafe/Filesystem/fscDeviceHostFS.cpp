@@ -274,6 +274,11 @@ public:
 			*fscStatus = FSC_STATUS_INVALID_PATH;
 			return false;
 		}
+		if (SetupSandbox::IsFormatDryRun())
+		{
+			cemuLog_log(LogType::Force, "format: FSA remove of {} skipped (dry run)", path);
+			return true;
+		}
 		if (!fs::remove(_path, ec))
 		{
 			cemu_assert_unimplemented(); // return correct error (e.g. if directory is non-empty)
@@ -297,6 +302,11 @@ public:
 		{
 			*fscStatus = FSC_STATUS_INVALID_PATH;
 			return false;
+		}
+		if (SetupSandbox::IsFormatDryRun())
+		{
+			cemuLog_log(LogType::Force, "format: FSA rename of {} to {} skipped (dry run)", srcPath, dstPath);
+			return true;
 		}
 		fs::rename(_srcPath, _dstPath, ec);
 		return true;

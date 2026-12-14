@@ -168,6 +168,19 @@ void FillAccountData(const Account& account, const bool online_enabled, int inde
 	}
 }
 
+// true if mlc01/usr/save/system/act holds an account (<8-digit persistent ID>/account.dat)
+static bool _HasAccountsOnDisk()
+{
+	std::error_code ec;
+	const fs::path path = ActiveSettings::GetMlcPath("usr/save/system/act");
+	for (const auto& it : fs::directory_iterator(path, ec))
+	{
+		if (it.is_directory(ec) && it.path().filename().string().size() == 8 && fs::exists(it.path() / "account.dat", ec))
+			return true;
+	}
+	return false;
+}
+
 void iosuAct_loadAccounts()
 {
 	if (_actAccountDataInitialized)
@@ -175,6 +188,23 @@ void iosuAct_loadAccounts()
 
 	const bool online_enabled = ActiveSettings::IsOnlineEnabled();
 	const auto persistent_id = ActiveSettings::GetPersistentId();
+
+	// setup sandbox with no accounts: like a formatted console, no account at all (the menu's first-time setup makes
+	// the first one). Cemu keeps its placeholder account in memory only (slot data invalid, nothing written)
+	if (SetupSandbox::IsActive() && !_HasAccountsOnDisk())
+	{
+		const auto& placeholder = Account::GetAccount(persistent_id);
+		FillAccountData(placeholder, false, 0); // country and time zone for CreateConsoleAccount
+		_actAccountData[0].isValid = false;
+		_actAccountData[0].isCommitted = false;
+		s_actNumAccounts = 0;
+		s_actCurrentSlot = 1; // index base only; slot 1 is invalid, so lookups report "account does not exist"
+		s_actAccountUnloaded = true;
+		s_actDefaultSlot = 0;
+		cemuLog_log(LogType::Force, "IOSU_ACT: setup sandbox has no accounts: reporting 0 accounts and no default or loaded account, like a formatted console");
+		_actAccountDataInitialized = true;
+		return;
+	}
 
 	// slot 1 is always the account selected in Cemu (it is the default and current account), the other accounts in
 	// mlc01/usr/save/system/act follow in persistent ID order. Only the selected account can be online
