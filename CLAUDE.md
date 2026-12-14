@@ -76,6 +76,12 @@ current title and starts the next, like the console's launcher.
 (`OSSendAppSwitchRequest`, release/acquire) is emulated. Close Software launches the Wii U Menu and discards the
 suspended title.
 
+**GamePad View window is the GamePad** (General settings, GUI config `pad_view_is_gamepad`, default off). When on,
+the window closed means GamePad off/out of range: `VPAD_SetGamePadConnected` (set by `MainWindow::UpdateGamePadConnection`)
+makes `VPADRead(0)` return `VPAD_READ_ERR_NO_CONTROLLER`, the per-process DRC connect callback is called again on
+change (checked each vsync in `GX2_Event.cpp`), mic reports not connected, DRC audio is silent and the DRC scan buffer
+isn't shown. Not done yet: the Wii U Menu's own disconnect screen and the sync screen.
+
 **Process suspend and remapping** (Linux, `CafeProcess.cpp`, design and audit in `docs/process-suspend-audit.md`).
 The title under the HOME Menu stays alive and frozen, as on the console.
 - Guest memory is shared memory: every process uses the same guest addresses, and switching remaps them onto the
