@@ -1,5 +1,6 @@
 #include "Cafe/OS/common/OSCommon.h"
 #include "input/InputManager.h"
+#include "Cafe/OS/libs/vpad/vpad.h"
 #include "audio/IAudioInputAPI.h"
 #include "config/CemuConfig.h"
 
@@ -197,6 +198,8 @@ void micExport_MICOpen(PPCInterpreter_t* hCPU)
 	}
 	// check if DRC is connected
 	bool hasDRCConnected = InputManager::instance().get_vpad_controller(drcIndex) != nullptr;
+	if (drcIndex == 0 && !VPAD_IsGamePadConnected())
+		hasDRCConnected = false; // GamePad off or out of range
 	if( hasDRCConnected == false )
 	{
 		osLib_returnFromFunction(hCPU, (uint32)MIC_RESULT::NOT_CONNECTED);

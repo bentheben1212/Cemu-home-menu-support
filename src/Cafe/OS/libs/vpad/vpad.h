@@ -84,3 +84,9 @@ namespace vpad
 {
 	COSModule* GetModule();
 }
+
+// GamePad (DRC channel 0) connection as titles see it. Always connected unless the setting
+// "GamePad View window is the GamePad" is on and the GamePad View window is closed (GamePad off/out of range).
+// Set by the GUI, read by VPAD, GX2 (DRC connect callback), mic, DRC audio and the DRC scan out.
+bool VPAD_IsGamePadConnected();
+void VPAD_SetGamePadConnected(bool connected, const char* reason);

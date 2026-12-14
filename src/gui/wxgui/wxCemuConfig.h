@@ -93,6 +93,7 @@ struct wxCemuConfig
 	Vector2i pad_position{-1, -1};
 	Vector2i pad_size{-1, -1};
 	ConfigValue<bool> pad_maximized;
+	ConfigValue<bool> pad_view_is_gamepad{false}; // closing the GamePad View window = GamePad off/out of range
 
 	ConfigValue<bool> check_update{true};
 	ConfigValue<bool> receive_untested_updates{false};

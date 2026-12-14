@@ -2,6 +2,7 @@
 #include "Cafe/CafeProcessState.h"
 #include "Cafe/OS/libs/snd_core/ax_internal.h"
 #include "audio/IAudioAPI.h"
+#include "Cafe/OS/libs/vpad/vpad.h"
 #include "config/CemuConfig.h"
 #include "Common/CafeStaticVar.h"
 
@@ -311,9 +312,17 @@ namespace snd_core
 
 		const uint32 channels = g_padAudio ? g_padAudio->GetChannels() : AX_DRC_CHANNEL_COUNT;
 		sint16* outputChannel = tempDRCChannelData + AX_SAMPLES_PER_3MS_48KHZ * tempDRCAudioBlockCounter * channels;
-		for (sint32 i = 0; i < sampleCount; ++i)
+		if (!VPAD_IsGamePadConnected())
 		{
-			outputChannel[i] = _swapEndianS16(sampleData[i]);
+			// GamePad off or out of range: its speakers are silent
+			memset(outputChannel, 0, sampleCount * sizeof(sint16));
+		}
+		else
+		{
+			for (sint32 i = 0; i < sampleCount; ++i)
+			{
+				outputChannel[i] = _swapEndianS16(sampleData[i]);
+			}
 		}
 
 		tempDRCAudioBlockCounter++;

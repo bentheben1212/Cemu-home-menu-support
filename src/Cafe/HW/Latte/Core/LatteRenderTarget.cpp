@@ -20,6 +20,7 @@
 #include "Cafe/OS/libs/erreula/erreula.h"
 #include "input/InputManager.h"
 #include "Cafe/OS/libs/swkbd/swkbd.h"
+#include "Cafe/OS/libs/vpad/vpad.h"
 
 uint32 prevScissorX = 0;
 uint32 prevScissorY = 0;
@@ -1005,6 +1006,14 @@ void LatteRenderTarget_copyToBackbuffer(LatteTextureView* textureView, bool isPa
 void LatteRenderTarget_itHLECopyColorBufferToScanBuffer(MPTR colorBufferPtr, uint32 colorBufferWidth, uint32 colorBufferHeight, uint32 colorBufferSliceIndex, uint32 colorBufferFormat, uint32 colorBufferPitch, Latte::E_HWTILEMODE colorBufferTilemode, uint32 colorBufferSwizzle, uint32 renderTarget)
 {
 	cemu_assert_debug(colorBufferSliceIndex == 0); // todo - support for non-zero slice
+	const bool gamePadConnected = VPAD_IsGamePadConnected();
+	if (!gamePadConnected)
+	{
+		// GamePad off or out of range: nothing scans out the DRC buffer
+		renderTarget &= ~RENDER_TARGET_DRC;
+		if (renderTarget == 0)
+			return;
+	}
 	LatteTextureView* texView = LatteTC_GetTextureSliceViewOrTryCreate(colorBufferPtr, MPTR_NULL, (Latte::E_GX2SURFFMT)colorBufferFormat, colorBufferTilemode, colorBufferWidth, colorBufferHeight, 1, colorBufferPitch, colorBufferSwizzle, 0, 0, true);
 	const uint64 currentTitleId = CafeSystem::IsTitleRunning() ? CafeSystem::GetForegroundTitleId() : 0;
 	const bool isRootProcess = currentTitleId == CafeBoot::OS_TITLE_ID;
@@ -1038,7 +1047,9 @@ void LatteRenderTarget_itHLECopyColorBufferToScanBuffer(MPTR colorBufferPtr, uin
 	if (isRootProcess)
 	{
 		// the console shows the splash on both screens
-		renderTarget |= RENDER_TARGET_TV | RENDER_TARGET_DRC;
+		renderTarget |= RENDER_TARGET_TV;
+		if (gamePadConnected)
+			renderTarget |= RENDER_TARGET_DRC;
 	}
 
 	auto getVPADScreenActive = [](size_t n) -> std::pair<bool, bool> {
@@ -1065,7 +1076,8 @@ void LatteRenderTarget_itHLECopyColorBufferToScanBuffer(MPTR colorBufferPtr, uin
 		isDRCPrimary = !isDRCPrimary;
 	togglePressedLast = togglePressed;
 
-	bool showDRC = swkbd_hasKeyboardInputHook() == false && (isDRCPrimary ^ altScreenRequested);
+	// no GamePad image to show on the TV window while the GamePad is disconnected
+	bool showDRC = gamePadConnected && swkbd_hasKeyboardInputHook() == false && (isDRCPrimary ^ altScreenRequested);
 
 	if ((renderTarget & RENDER_TARGET_DRC) && g_renderer->IsPadWindowActive())
 		LatteRenderTarget_copyToBackbuffer(texView, true);

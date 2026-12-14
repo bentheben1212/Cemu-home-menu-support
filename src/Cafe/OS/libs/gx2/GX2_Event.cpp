@@ -10,6 +10,7 @@
 #include "Cafe/HW/Latte/Renderer/Renderer.h"
 #include "config/ActiveSettings.h"
 #include "util/helpers/ConcurrentQueue.h"
+#include "Cafe/OS/libs/vpad/vpad.h"
 
 namespace GX2
 {
@@ -152,7 +153,15 @@ namespace GX2
 		GX2EventQueueEntry() {};
 		GX2EventQueueEntry(GX2CallbackEventType eventType) : eventType(eventType) {};
 		GX2CallbackEventType eventType{(GX2CallbackEventType)-1};
+		// DRC connect callback (GamePad connected/disconnected)
+		bool isDRCConnect{false};
+		sint32 drcChannel{0};
+		bool drcConnected{false};
 	};
+
+	// DRC connect callback (GX2SetDRCConnectCallback), per process
+	MPTR s_drcConnectCallback[2]{};
+	sint8 s_drcReportedConnected[2]{-1, -1}; // last state passed to the callback (-1 = none yet)
 
 	CafeStaticVar<coreinit::OSSemaphore> s_eventCbQueueSemaphore{s_gx2StaticData};
 	ConcurrentQueue<GX2EventQueueEntry> s_eventCbQueue;
@@ -174,6 +183,23 @@ namespace GX2
 		// wake up threads that are waiting for VSYNC or FLIP event
 		if (eventType == GX2CallbackEventType::VSYNC)
 		{
+			// GamePad connected or disconnected since the title's DRC connect callback last heard about it
+			// (also covers a title resumed after the HOME Menu)
+			if (s_drcConnectCallback[0] != MPTR_NULL && s_callbackThreadLaunched)
+			{
+				const bool connected = VPAD_IsGamePadConnected();
+				if (s_drcReportedConnected[0] != (connected ? 1 : 0))
+				{
+					s_drcReportedConnected[0] = connected ? 1 : 0;
+					cemuLog_log(LogType::Force, "GX2: DRC connect callback 0x{:08x} channel 0 connected={}", s_drcConnectCallback[0], connected ? 1 : 0);
+					GX2EventQueueEntry entry;
+					entry.isDRCConnect = true;
+					entry.drcChannel = 0;
+					entry.drcConnected = connected;
+					s_eventCbQueue.push(entry);
+					coreinit::OSSignalSemaphore(s_eventCbQueueSemaphore);
+				}
+			}
 			__OSLockScheduler();
 			g_vsyncThreadQueue->wakeupEntireWaitQueue(false);
 			__OSUnlockScheduler();
@@ -193,6 +219,13 @@ namespace GX2
 			GX2EventQueueEntry entry;
 			if (!s_eventCbQueue.try_pop(entry))
 				continue;
+			if (entry.isDRCConnect)
+			{
+				const MPTR drcCallback = s_drcConnectCallback[entry.drcChannel & 1];
+				if (drcCallback != MPTR_NULL)
+					PPCCoreCallback(drcCallback, entry.drcChannel, entry.drcConnected ? 1 : 0);
+				continue;
+			}
 			if(!s_eventCallback[(size_t)entry.eventType].callbackFuncPtr)
 				continue;
 			PPCCoreCallback(s_eventCallback[(size_t)entry.eventType].callbackFuncPtr, (sint32)entry.eventType, s_eventCallback[(size_t)entry.eventType].userData);
@@ -236,6 +269,17 @@ namespace GX2
 		return GX2WaitTimeStamp(ts);
 	}
 
+	MPTR __GX2SetDRCConnectCallback(sint32 channel, MPTR callback, bool connected)
+	{
+		if (channel < 0 || channel > 1)
+			return MPTR_NULL;
+		const MPTR previous = s_drcConnectCallback[channel];
+		s_drcConnectCallback[channel] = callback;
+		// the caller reports the current state right away
+		s_drcReportedConnected[channel] = callback != MPTR_NULL ? (connected ? 1 : 0) : -1;
+		return previous;
+	}
+
 	void GX2Init_event()
 	{
 		// clear queue
@@ -277,6 +321,11 @@ namespace GX2
             it.callbackFuncPtr = nullptr;
             it.userData = nullptr;
         }
+        for (size_t i = 0; i < 2; i++)
+        {
+            s_drcConnectCallback[i] = MPTR_NULL;
+            s_drcReportedConnected[i] = -1;
+        }
     }
 }
 
@@ -285,4 +334,6 @@ namespace GX2
 {
 	CAFE_PROCESS_STATE(s_eventCallback);
 	CAFE_PROCESS_STATE(s_callbackThreadLaunched);
+	CAFE_PROCESS_STATE(s_drcConnectCallback);
+	CAFE_PROCESS_STATE(s_drcReportedConnected);
 }

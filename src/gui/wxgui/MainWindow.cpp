@@ -62,6 +62,7 @@
 //Cafe libs
 #include "Cafe/OS/libs/nfc/nfc.h"
 #include "Cafe/OS/libs/swkbd/swkbd.h"
+#include "Cafe/OS/libs/vpad/vpad.h"
 
 #include "Cafe/HW/Latte/Renderer/Renderer.h" // For renderer API checks
 
@@ -874,6 +875,14 @@ void MainWindow::TogglePadView()
 		m_padView->Destroy();
 		m_padView = nullptr;
 	}
+	UpdateGamePadConnection(m_padView ? "GamePad View window open" : "GamePad View window closed");
+}
+
+void MainWindow::UpdateGamePadConnection(const char* reason)
+{
+	const bool padViewIsGamePad = GetWxGUIConfig().pad_view_is_gamepad;
+	const bool connected = !padViewIsGamePad || m_padView != nullptr;
+	VPAD_SetGamePadConnected(connected, padViewIsGamePad ? reason : "GamePad View window is the GamePad: off");
 }
 
 #if BOOST_OS_WINDOWS
@@ -902,6 +911,7 @@ void MainWindow::OpenSettings()
 
 	GeneralSettings2 frame(this, m_game_launched);
 	frame.ShowModal();
+	UpdateGamePadConnection(m_padView ? "GamePad View window open" : "GamePad View window closed");
 	const bool paths_modified = frame.ShouldReloadGamelist();
 	const bool mlc_modified = frame.MLCModified();
 	if (frame.GetLaunchAfterClose())
@@ -1791,6 +1801,8 @@ void MainWindow::OnPadClose(wxCloseEvent& event)
 
 	if (m_padViewMenuItem)
 		m_padViewMenuItem->Check(false);
+
+	UpdateGamePadConnection("GamePad View window closed");
 
 	event.Skip();
 }

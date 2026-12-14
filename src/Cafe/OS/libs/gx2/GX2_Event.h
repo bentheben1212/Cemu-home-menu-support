@@ -24,4 +24,7 @@ namespace GX2
 	void __GX2NotifyNewRetirementTimestamp(uint64 tsRetire);
 	void __GX2NotifyEvent(GX2CallbackEventType eventType);
 
+	// stores the DRC connect callback, returns the previous one
+	MPTR __GX2SetDRCConnectCallback(sint32 channel, MPTR callback, bool connected);
+
 }

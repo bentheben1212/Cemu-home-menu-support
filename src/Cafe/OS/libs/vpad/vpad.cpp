@@ -100,6 +100,11 @@ struct VPADCrossStickEmulationParams
 uint8 vpadButtonProcMode[VPAD_MAX_CONTROLLERS]; // TODO P: use
 uint32 vpadLcdMode[VPAD_MAX_CONTROLLERS];
 
+// GamePad connection (hardware state, shared by all processes)
+static std::atomic<bool> s_gamePadConnected{true};
+static std::atomic<bool> s_gamePadConnectionSetOnce{false};
+static std::atomic<bool> s_gamePadDisconnectedReadLogged{false};
+
 struct VPADTPCalibrationParam
 { // TODO P: use
 	uint16be offsetX;
@@ -237,6 +242,21 @@ namespace vpad
 		status->tpData.validity = VPAD_TP_VALIDITY_INVALID_XY;
 		status->tpProcessed1.validity = VPAD_TP_VALIDITY_INVALID_XY;
 		status->tpProcessed2.validity = VPAD_TP_VALIDITY_INVALID_XY;
+
+		if (channel == 0 && !VPAD_IsGamePadConnected())
+		{
+			// GamePad off or out of range (GamePad View window closed): same result as on the console
+			if (!s_gamePadDisconnectedReadLogged.exchange(true))
+			{
+				cemuLog_log(LogType::Force, "vpad: VPADRead(0) reports VPAD_READ_ERR_NO_CONTROLLER, GamePad is disconnected");
+			}
+			coreinit::__OSHomeButtonInput(channel, false); // a HOME button held at disconnect is released
+			if (error)
+				*error = VPAD_READ_ERR_NO_CONTROLLER;
+			if (length > 0)
+				status->vpadErr = -1;
+			return 0;
+		}
 
 		const auto controller = InputManager::instance().get_vpad_controller(channel);
 		if (!controller)
@@ -1265,4 +1285,20 @@ namespace vpad
 namespace vpad
 {
 	CAFE_PROCESS_STATE(g_vpad.controller_data);
+}
+
+bool VPAD_IsGamePadConnected()
+{
+	return s_gamePadConnected.load();
+}
+
+void VPAD_SetGamePadConnected(bool connected, const char* reason)
+{
+	const bool previous = s_gamePadConnected.exchange(connected);
+	const bool first = !s_gamePadConnectionSetOnce.exchange(true);
+	if (previous == connected && !first)
+		return;
+	s_gamePadDisconnectedReadLogged = false;
+	cemuLog_log(LogType::Force, "vpad: GamePad {} ({})", connected ? "connected" : "disconnected", reason ? reason : "");
+	// titles are told through VPADRead errors and the GX2 DRC connect callback (checked every vsync)
 }

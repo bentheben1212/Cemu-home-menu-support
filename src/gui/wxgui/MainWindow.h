@@ -78,6 +78,8 @@ public:
 	void UpdateNFCMenu();
 	bool IsMenuHidden() const;
 	void TogglePadView();
+	// GamePad connection seen by titles: connected unless "GamePad View window is the GamePad" is on and the window is closed
+	void UpdateGamePadConnection(const char* reason);
 	void OpenPPCDebugger();
 
 #if BOOST_OS_WINDOWS

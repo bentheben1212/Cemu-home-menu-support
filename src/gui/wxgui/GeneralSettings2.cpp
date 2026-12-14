@@ -217,6 +217,11 @@ wxPanel* GeneralSettings2::AddGeneralPage(wxNotebook* notebook)
 			third_row->Add(m_save_padwindow_position_size, 0, topflag, 5);
 			CountRowElement();
 
+			m_pad_view_is_gamepad = new wxCheckBox(box, wxID_ANY, _("GamePad View window is the GamePad"));
+			m_pad_view_is_gamepad->SetToolTip(_("Closing the GamePad View window acts like switching the GamePad off or taking it out of range: software sees it as disconnected (no input, no GamePad image or sound) until the window is opened again"));
+			third_row->Add(m_pad_view_is_gamepad, 0, topflag, 5);
+			CountRowElement();
+
 			const int botflag = wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT | wxBOTTOM;
 			m_discord_presence = new wxCheckBox(box, wxID_ANY, _("Discord Presence"));
 			m_discord_presence->SetToolTip(_("Enables the Discord Rich Presence feature\nYou will also need to enable it in the Discord settings itself!"));
@@ -1202,6 +1207,7 @@ void GeneralSettings2::StoreConfig()
 	wxGuiConfig.window_size = m_save_window_position_size->IsChecked() ? Vector2i{ 0,0 } : Vector2i{-1,-1};
 	wxGuiConfig.pad_position = m_save_padwindow_position_size->IsChecked() ? Vector2i{ 0,0 } : Vector2i{-1,-1};
 	wxGuiConfig.pad_size = m_save_padwindow_position_size->IsChecked() ? Vector2i{ 0,0 } : Vector2i{-1,-1};
+	wxGuiConfig.pad_view_is_gamepad = m_pad_view_is_gamepad->IsChecked();
 
 	config.game_paths.clear();
 	for (auto& path : m_game_paths->GetStrings())
@@ -1966,6 +1972,7 @@ void GeneralSettings2::ApplyConfig()
 
 	m_save_window_position_size->SetValue(wxGUIconfig.window_position != Vector2i{-1,-1});
 	m_save_padwindow_position_size->SetValue(wxGUIconfig.pad_position != Vector2i{-1,-1});
+	m_pad_view_is_gamepad->SetValue(wxGUIconfig.pad_view_is_gamepad);
 
 	m_discord_presence->SetValue(wxGUIconfig.use_discord_presence);
 	m_fullscreen_menubar->SetValue(wxGUIconfig.fullscreen_menubar);

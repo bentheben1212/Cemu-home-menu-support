@@ -6,6 +6,7 @@
 #include "Cafe/CafeSystem.h"
 #include "Cafe/HW/Latte/Core/LattePM4.h"
 #include "input/InputManager.h"
+#include "Cafe/OS/libs/vpad/vpad.h"
 
 #include "GX2_Command.h"
 #include "GX2_State.h"
@@ -261,16 +262,19 @@ void gx2Export_GX2SetDRCConnectCallback(PPCInterpreter_t* hCPU)
 	ppcDefineParamS32(channel, 0);
 	ppcDefineParamMEMPTR(callback, void, 1);
 	cemuLog_log(LogType::GX2, "GX2SetDRCConnectCallback({}, 0x{:08x})", channel, callback.GetMPTR());
+	// channel 0 is present unless the GamePad is disconnected (like VPADRead), the second GamePad must actually be configured
+	// note - Just Dance 2018 refuses input if we trigger the callback for second GamePad here
+	bool connected = InputManager::instance().get_vpad_controller(channel) != nullptr;
+	if (channel == 0)
+		connected = VPAD_IsGamePadConnected();
+	const MPTR previous = GX2::__GX2SetDRCConnectCallback(channel, callback.GetMPTR(), connected);
 	if(callback.GetPtr())
 	{
-		// force channel 0 to always be present (like VPADRead) but the second GamePad must actually be configured
-		// note - Just Dance 2018 refuses input if we trigger the callback for second GamePad here
-		bool connected = InputManager::instance().get_vpad_controller(channel) != nullptr;
-		if (channel == 0)
-			connected = true;
+		if (channel == 0 && !connected)
+			cemuLog_log(LogType::Force, "GX2SetDRCConnectCallback(0): GamePad is disconnected");
 		PPCCoreCallback(callback, channel, connected ? 1 : 0);
 	}
-	osLib_returnFromFunction(hCPU, 0);
+	osLib_returnFromFunction(hCPU, previous);
 }
 
 void gx2Export_GX2SetSemaphore(PPCInterpreter_t* hCPU)
