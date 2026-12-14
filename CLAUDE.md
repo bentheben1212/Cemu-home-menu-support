@@ -124,6 +124,8 @@ default on).
   `nncs1/nncs2.app.nintendowifi.net` (UDP 10025/10125); Cemu doesn't. Fails cleanly when the connection is off.
 - `nsysnet` WD (Wi-Fi shim: `WDShimInit`, `WDOpen`, `WDScan`, ...) return 0 and write nothing (no access points); their
   arguments are logged since the layouts are unknown.
+- System Update in System Settings uses `drmapp` `NupDlStart` / `NupDlIsFinished` / `NupDlGetState`: finishes at
+  once, state 0 / return 1 (same as `NupChkGetState`'s "no update needed"); no connection: state 1 / return 0 (guess).
 - System update checks (`nn_nim` `NeedsNetworkUpdate`) always report no update. Never download or install system
   titles into mlc01: firmware installation belongs to the System Manager phase and its own data folder.
 - Nintendo Network / Pretendo sign-in is out of scope here (last phase).
