@@ -189,6 +189,18 @@ namespace coreinit
 		}
 	}
 
+	void TransitionAudio_OnFirstFrame()
+	{
+		std::unique_lock _l(s_playbackMutex);
+		// root's boot sound fades once the master title shows its first frame. On the console the menu takes about as
+		// long to load as the sound lasts; in Cemu it loads faster and the sound would play over the menu's music
+		if (s_playback && !s_playback->finished && !s_playback->fadeOutRequested && !s_playback->loop)
+		{
+			cemuLog_log(LogType::Force, "Transition audio: the master title shows its first frame, fading out the boot sound");
+			s_playback->fadeOutRequested = true;
+		}
+	}
+
 	void TransitionAudio_OnTitleLaunch(uint64 titleId)
 	{
 		if (s_audioSize == 0 || !s_buffer)

@@ -61,7 +61,7 @@ current title and starts the next, like the console's launcher.
 - Eco mode runs ecop, `00050010-10066000` (`eco_process.rpx`), instead of the Wii U Menu.
 - Cemu: boot survey (`boot:` lines), then runs an extracted `root.rpx` standalone as title `000500101000400A`.
   root's `OSSendAppSwitchRequest` (hand-over) and `OSLaunchTitlel` start the master title through a normal title
-  switch; the master title becomes the main app with no caller. Root's boot sound plays once, to the end. Root's other
+  switch; the master title becomes the main app with no caller. Root's boot sound plays once and fades when the master title shows its first frame (Cemu loads the menu faster than the sound lasts). Root draws the splash with the CPU, so Cemu creates its texture from memory and shows it on both screens. Root's other
   kernel calls are logged stubs (`root:` lines, first 16 calls each). Fallback to the default title on OSPanic,
   `OSSendFatalError` or no title after 10 s (watchdog); an HLE trace runs for root's first 10 s. No extracted
   root.rpx: the default title starts directly.

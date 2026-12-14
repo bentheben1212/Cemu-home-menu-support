@@ -11,5 +11,6 @@ namespace coreinit
 	void TransitionAudio_OnTitleLaunch(uint64 titleId); // a title switch was requested: start playing the buffer, if filled
 	void TransitionAudio_PlayBufferAsRawPCM(uint64 titleId); // root's boot sound: the buffer holds PCM without a header, played once
 	void TransitionAudio_OnAXInit(); // the new title started its audio: fade out
+	void TransitionAudio_OnFirstFrame(); // a title other than root sent its first frame to the screen: fade out root's boot sound
 	bool TransitionAudio_IsPlaying();
 }

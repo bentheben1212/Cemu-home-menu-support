@@ -14,6 +14,8 @@
 #include "HW/Latte/Renderer/RendererCore.h"
 #include "config/ActiveSettings.h"
 #include "Cafe/CafeSystem.h"
+#include "Cafe/CafeBoot.h"
+#include "Cafe/OS/libs/coreinit/coreinit_TransitionAudio.h"
 #include "WindowSystem.h"
 #include "Cafe/OS/libs/erreula/erreula.h"
 #include "input/InputManager.h"
@@ -1004,17 +1006,39 @@ void LatteRenderTarget_itHLECopyColorBufferToScanBuffer(MPTR colorBufferPtr, uin
 {
 	cemu_assert_debug(colorBufferSliceIndex == 0); // todo - support for non-zero slice
 	LatteTextureView* texView = LatteTC_GetTextureSliceViewOrTryCreate(colorBufferPtr, MPTR_NULL, (Latte::E_GX2SURFFMT)colorBufferFormat, colorBufferTilemode, colorBufferWidth, colorBufferHeight, 1, colorBufferPitch, colorBufferSwizzle, 0, 0, true);
-	// log the first frame each title sends to the screen (black screen diagnostics, e.g. Launch Cafe OS)
-	static uint64 s_firstFrameLoggedTitleId = 0;
 	const uint64 currentTitleId = CafeSystem::IsTitleRunning() ? CafeSystem::GetForegroundTitleId() : 0;
+	const bool isRootProcess = currentTitleId == CafeBoot::OS_TITLE_ID;
+	bool createdFromMemory = false;
+	if (!texView && isRootProcess)
+	{
+		// root draws the boot splash with the CPU (no GPU draw ever targets the buffer), so no texture exists yet:
+		// create one from the buffer's memory
+		texView = LatteTexture_CreateMapping(colorBufferPtr, MPTR_NULL, colorBufferWidth, colorBufferHeight, 1, colorBufferPitch, colorBufferTilemode, colorBufferSwizzle, 0, 1, 0, 1, (Latte::E_GX2SURFFMT)colorBufferFormat, Latte::E_DIM::DIM_2D, Latte::E_DIM::DIM_2D, false, true);
+		createdFromMemory = texView != nullptr;
+	}
+	// log the first frame per title and screen (black screen diagnostics, e.g. Launch Cafe OS)
+	static uint64 s_firstFrameLoggedTitleId = 0;
+	static uint32 s_firstFrameLoggedTargets = 0;
 	if (currentTitleId != s_firstFrameLoggedTitleId)
 	{
 		s_firstFrameLoggedTitleId = currentTitleId;
-		cemuLog_log(LogType::Force, "Latte: first scan buffer copy of {:016x}: 0x{:08x} {}x{} format 0x{:x} target {}{}", currentTitleId, colorBufferPtr, colorBufferWidth, colorBufferHeight, colorBufferFormat, renderTarget, texView ? "" : " (no texture view, not shown)");
+		s_firstFrameLoggedTargets = 0;
+		if (!isRootProcess && texView)
+			coreinit::TransitionAudio_OnFirstFrame(); // root's boot sound stops colliding with the menu's music
+	}
+	if ((renderTarget & ~s_firstFrameLoggedTargets) != 0)
+	{
+		s_firstFrameLoggedTargets |= renderTarget;
+		cemuLog_log(LogType::Force, "Latte: first scan buffer copy of {:016x}: 0x{:08x} {}x{} format 0x{:x} tilemode {} pitch {} target {}{}{}", currentTitleId, colorBufferPtr, colorBufferWidth, colorBufferHeight, colorBufferFormat, (uint32)colorBufferTilemode, colorBufferPitch, renderTarget, createdFromMemory ? " (texture created from memory)" : "", texView ? "" : " (no texture view, not shown)");
 	}
 	if (!texView)
 	{
 		return;
+	}
+	if (isRootProcess)
+	{
+		// the console shows the splash on both screens
+		renderTarget |= RENDER_TARGET_TV | RENDER_TARGET_DRC;
 	}
 
 	auto getVPADScreenActive = [](size_t n) -> std::pair<bool, bool> {
