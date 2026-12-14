@@ -148,5 +148,6 @@ Auto uses the real library when the RPL and its resource file exist. Env vars `C
 - Physical keyboard typing into the real swkbd (fake USB keyboard via `nsyskbd`) and dead-key/accent composition in
   the KPR queue.
 - Process suspend is Linux only; other platforms close and restart the title.
-- Boot: root's splash and boot sound (how `splash.z`/`sound.z` reach root), root resident as a suspended background
-  process, first-time setup when `cafe.initial_launch` is 0xFF, eco mode (ecop).
+- Boot: root resident as a suspended background process, first-time setup when `cafe.initial_launch` is 0xFF, eco
+  mode (ecop), checking that the console's `system.xml` `default_title_id` is used. The splash and boot sound work
+  (root draws and plays them from its own data, apparently not from `splash.z`/`sound.z`).
