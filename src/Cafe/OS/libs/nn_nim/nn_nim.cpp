@@ -20,7 +20,11 @@ namespace nn
 
 		void export_NeedsNetworkUpdate(PPCInterpreter_t* hCPU)
 		{
-			cemuLog_logDebug(LogType::Force, "NeedsNetworkUpdate() - placeholder");
+			// System update check. Cemu never downloads or installs system titles (firmware installation belongs to the
+			// System Manager), so the answer is always "no update available".
+			static std::atomic<uint32> s_logCount{0};
+			if (s_logCount.fetch_add(1) < 8)
+				cemuLog_log(LogType::Force, "nim: NeedsNetworkUpdate() -> no update available (Cemu never installs system updates)");
 			ppcDefineParamTypePtr(needsUpdate, uint8, 0);
 
 			*needsUpdate = 0;

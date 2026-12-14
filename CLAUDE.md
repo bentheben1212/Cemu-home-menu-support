@@ -107,6 +107,21 @@ Auto uses the real library when the RPL and its resource file exist. Env vars `C
 **UC config.** `coreinit_MCP.cpp` backs the UC system config (`UCReadSysConfig` etc.) with the console's
 `mlc01/sys/config/*.xml` files instead of fixed values.
 
+**Internet connection** (`nn_ac.cpp`, setting "Emulate internet connection", config `emulate_internet_connection`,
+default on).
+- Console: IOSU's network process (`/dev/ac_main`) keeps up to 6 profiles (`netconf_profile_`, 0x280 bytes, layout in
+  wut's `nsysnet/netconfig.h`), the startup id and the compat id; it runs the connection test when connecting.
+- Cemu: profiles are saved in `mlc01/sys/config/cemu_netprofiles.bin` (Cemu's own file). Default: profile 1 wired, DHCP,
+  automatic DNS, no proxy, startup id 1. Assigned address/mask/gateway/DNS are the host's.
+- Connecting with a profile (`Connect`/`ConnectAsync` by id or config, the System Settings path) runs the connection
+  test: GET `http://conntest.nintendowifi.net/`, passes only on HTTP 200 with `X-Organization: Nintendo` (`net:` log
+  line). Plain `Connect()` (games) only checks the host network. Error codes 103-1101 (no network), 103-1400 (no
+  profile), 103-2004/103-2006 (test failed) are Cemu's choice, not confirmed.
+- Setting off: no profiles, connecting fails with 103-1101.
+- System update checks (`nn_nim` `NeedsNetworkUpdate`) always report no update. Never download or install system
+  titles into mlc01: firmware installation belongs to the System Manager phase and its own data folder.
+- Nintendo Network / Pretendo sign-in is out of scope here (last phase).
+
 **Accounts** (`iosu_act.cpp`, `nn_act.cpp`, `Account/Account.cpp`).
 - Every account in `mlc01/usr/save/system/act/` gets a slot; slot 1 is the account selected in Cemu.
 - `UnloadConsoleAccount` makes `GetSlotNo` return 0 to the Wii U Menu only (opens its user selection). Other titles,

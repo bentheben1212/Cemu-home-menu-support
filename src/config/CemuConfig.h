@@ -425,6 +425,8 @@ struct CemuConfig
 	ConfigValue<bool> fast_boot_wiiu_menu{false};
 	// game list: show system titles (Wii U Menu, applets, system apps). Hidden by default, "Launch Cafe OS" starts the system
 	ConfigValue<bool> game_list_show_system_titles{false};
+	// emulated internet connection: nn_ac reports a saved wired profile and connects through the host's network
+	ConfigValue<bool> emulate_internet_connection{true};
 
 	// system libraries (see SystemLibraries.h): module name -> mode. Missing entries are Auto
 	std::map<std::string, SystemLibraryMode> system_library_modes;

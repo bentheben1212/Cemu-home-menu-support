@@ -281,6 +281,11 @@ wxPanel* GeneralSettings2::AddGeneralPage(wxNotebook* notebook)
 			third_row->Add(m_game_list_show_system_titles, 0, botflag, 5);
 			CountRowElement();
 
+			m_emulate_internet_connection = new wxCheckBox(box, wxID_ANY, _("Emulate internet connection"));
+			m_emulate_internet_connection->SetToolTip(_("The Wii U sees a saved wired connection that uses this PC's internet.\nSystem Settings' connection test contacts the real test server and passes only if it answers.\nWhen off, the Wii U has no connection. Nintendo Network and Pretendo sign-in are not affected by this setting."));
+			third_row->Add(m_emulate_internet_connection, 0, botflag, 5);
+			CountRowElement();
+
 			m_auto_update = new wxCheckBox(box, wxID_ANY, _("Automatically check for updates"));
 			m_auto_update->SetToolTip(_("Automatically checks for new cemu versions on startup"));
 			third_row->Add(m_auto_update, 0, botflag, 5);
@@ -1190,6 +1195,7 @@ void GeneralSettings2::StoreConfig()
 	if (config.game_list_show_system_titles.GetValue() != m_game_list_show_system_titles->IsChecked())
 		m_reload_gamelist = true;
 	config.game_list_show_system_titles = m_game_list_show_system_titles->IsChecked();
+	config.emulate_internet_connection = m_emulate_internet_connection->IsChecked();
 	for (auto& [moduleName, choice] : m_system_library_modes)
 	{
 		if (choice->GetSelection() != wxNOT_FOUND)
@@ -1986,6 +1992,7 @@ void GeneralSettings2::ApplyConfig()
 	m_home_menu_suspend->SetValue(config.home_menu_suspend);
 	m_fast_boot_wiiu_menu->SetValue(config.fast_boot_wiiu_menu);
 	m_game_list_show_system_titles->SetValue(config.game_list_show_system_titles);
+	m_emulate_internet_connection->SetValue(config.emulate_internet_connection);
 	for (auto& [moduleName, choice] : m_system_library_modes)
 		choice->SetSelection((int)config.GetSystemLibraryMode(moduleName));
 #if BOOST_OS_WINDOWS

@@ -62,6 +62,7 @@ private:
 	wxCheckBox* m_home_menu_suspend;
 	wxCheckBox* m_fast_boot_wiiu_menu;
 	wxCheckBox* m_game_list_show_system_titles;
+	wxCheckBox* m_emulate_internet_connection;
 	std::vector<std::pair<std::string, wxChoice*>> m_system_library_modes; // module name, Auto/Wii U/Cemu
 #if BOOST_OS_WINDOWS
 	wxChoice* m_msw_theme;
